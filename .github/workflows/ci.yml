@@ -31,11 +31,23 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: Backend/tahelaev/pom.xml
 
       - name: Build, test and check coverage (JaCoCo >= 80%)
         run: |
           chmod +x mvnw
           ./mvnw -B clean verify
+
+      - name: Import test results to Xray
+        if: always()
+        uses: Xray-App/xray-action@v2.2.0
+        with:
+          username: ${{ secrets.XRAY_CLIENT_ID }}
+          password: ${{ secrets.XRAY_CLIENT_SECRET }}
+          projectKey: "TG"
+          testFormat: "junit"
+          testPaths: "Backend/tahelaev/target/surefire-reports/*.xml"
+          isCloud: "true"
 
       - name: Upload test and coverage reports
         if: always()
