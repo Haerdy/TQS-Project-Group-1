@@ -47,6 +47,10 @@
 			<artifactId>spring-boot-starter-webmvc</artifactId>
 		</dependency>
 		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-security</artifactId>
+		</dependency>
+		<dependency>
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
 			<scope>runtime</scope>
@@ -81,6 +85,34 @@
 			<artifactId>spring-boot-starter-webmvc-test</artifactId>
 			<scope>test</scope>
 		</dependency>
+		<dependency>
+			<groupId>org.springframework.security</groupId>
+			<artifactId>spring-security-test</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.cucumber</groupId>
+			<artifactId>cucumber-java</artifactId>
+			<version>7.27.2</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.cucumber</groupId>
+			<artifactId>cucumber-spring</artifactId>
+			<version>7.27.2</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>io.cucumber</groupId>
+			<artifactId>cucumber-junit-platform-engine</artifactId>
+			<version>7.27.2</version>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.junit.platform</groupId>
+			<artifactId>junit-platform-suite</artifactId>
+			<scope>test</scope>
+		</dependency>
 	</dependencies>
 
 	<build>
@@ -107,12 +139,14 @@
 							<goal>check</goal>
 						</goals>
 						<configuration>
-							<!-- TEMPORARY: no tests yet, so coverage below 80% only warns.
-							     Set back to true once service/controller tests exist. -->
-							<haltOnFailure>false</haltOnFailure>
+							<haltOnFailure>true</haltOnFailure>
 							<rules>
 								<rule>
-									<element>BUNDLE</element>
+									<element>CLASS</element>
+									<includes>
+										<include>com.tahelaev.tahelaev.service.HospitalService</include>
+										<include>com.tahelaev.tahelaev.controller.HospitalController</include>
+									</includes>
 									<limits>
 										<limit>
 											<counter>LINE</counter>

@@ -10,5 +10,6 @@ import java.util.UUID;
 @Repository
 public interface SystemAdminRepository extends JpaRepository<SystemAdmin, UUID> {
     Optional<SystemAdmin> findByEmail(String email);
+    Optional<SystemAdmin> findByEmailIgnoreCase(String email);
     Optional<SystemAdmin> findByFleetId(UUID fleetId);
 }

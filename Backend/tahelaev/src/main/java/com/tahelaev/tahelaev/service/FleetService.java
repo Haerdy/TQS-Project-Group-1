@@ -4,10 +4,12 @@ import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.dto.FleetCreateRequestDto;
 import com.tahelaev.tahelaev.dto.FleetDto;
 import com.tahelaev.tahelaev.dto.InstancePricePolicyDto;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.UUID;
 
+@Service
 public class FleetService {
 
     public FleetDto createFleet(FleetCreateRequestDto request) {

@@ -2,10 +2,12 @@ package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.User;
 import com.tahelaev.tahelaev.dto.UserDto;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.UUID;
 
+@Service
 public class UserService {
 
     public UserDto createEndUser(String name, String email, String password, String address, UUID fleetId) {

@@ -1,9 +1,11 @@
 package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Parcel;
+import org.springframework.stereotype.Service;
 
 import java.util.UUID;
 
+@Service
 public class DispatchService {
 
     public boolean dispatchOrder(Parcel parcel) {

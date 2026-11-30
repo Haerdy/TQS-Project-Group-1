@@ -4,10 +4,12 @@ import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.UUID;
 
+@Service
 public class ParcelService {
 
     public ParcelDto createParcel(ParcelCreateRequestDto request) {
