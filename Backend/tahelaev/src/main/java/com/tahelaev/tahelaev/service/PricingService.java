@@ -6,10 +6,12 @@ import com.tahelaev.tahelaev.domain.Item;
 import com.tahelaev.tahelaev.dto.MonthlyRevenueReportDto;
 import com.tahelaev.tahelaev.dto.PricePreviewRequestDto;
 import com.tahelaev.tahelaev.dto.PricePreviewResponseDto;
+import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.UUID;
 
+@Service
 public class PricingService {
 
     public PricePreviewResponseDto calculatePricePreview(PricePreviewRequestDto request) {

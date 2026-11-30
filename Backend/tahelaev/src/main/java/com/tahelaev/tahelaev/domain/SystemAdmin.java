@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev.domain;
 
 import jakarta.persistence.Entity;
+import jakarta.persistence.JoinColumn;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 import jakarta.persistence.Table;
@@ -22,6 +23,10 @@ import java.util.List;
 @AllArgsConstructor
 @SuperBuilder
 public class SystemAdmin extends User {
+
+    @OneToOne
+    @JoinColumn(name = "hospital_id", unique = true)
+    private Hospital hospital;
 
     @OneToOne(mappedBy = "systemAdmin")
     private Fleet fleet;

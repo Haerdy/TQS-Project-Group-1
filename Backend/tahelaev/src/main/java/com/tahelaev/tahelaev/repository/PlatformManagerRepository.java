@@ -10,4 +10,5 @@ import java.util.UUID;
 @Repository
 public interface PlatformManagerRepository extends JpaRepository<PlatformManager, UUID> {
     Optional<PlatformManager> findByEmail(String email);
+    Optional<PlatformManager> findByEmailIgnoreCase(String email);
 }
