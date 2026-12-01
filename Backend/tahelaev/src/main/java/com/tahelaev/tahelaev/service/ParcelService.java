@@ -8,6 +8,9 @@ import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.stereotype.Service;
+
+@Service 
 public class ParcelService {
 
     public ParcelDto createParcel(ParcelCreateRequestDto request) {

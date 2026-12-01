@@ -10,6 +10,9 @@ import com.tahelaev.tahelaev.dto.PricePreviewResponseDto;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.stereotype.Service;
+
+@Service 
 public class PricingService {
 
     public PricePreviewResponseDto calculatePricePreview(PricePreviewRequestDto request) {
