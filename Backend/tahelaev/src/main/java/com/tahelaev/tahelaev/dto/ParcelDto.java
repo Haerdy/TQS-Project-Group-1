@@ -29,6 +29,7 @@ public class ParcelDto {
     private LocalDateTime pickupDeadline;
     private String pickupAddress;
     private boolean isUrgent;
+    private String failureReason;
     private DeliveryCostDto deliveryCost;
     private UUID endUserId;
     private UUID robotId;
