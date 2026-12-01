@@ -1,15 +1,14 @@
-package com.tahelaev.tahelaev; // Ajusta ao teu package base
+package com.tahelaev.tahelaev; 
 
-import org.junit.jupiter.api.DisplayName;
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import org.junit.jupiter.api.Test;
-
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class XraySmokeTest {
 
     @Test
-    @DisplayName("Smoke test to verify Xray CI integration")
+    @Requirement("TG-21") 
     void verifyXrayIntegrationPasses() {
-        assertTrue(true, "Xray smoke test must always pass");
+        assertTrue(true);
     }
 }
