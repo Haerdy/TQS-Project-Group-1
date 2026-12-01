@@ -42,12 +42,12 @@ jobs:
         if: always()
         uses: mikepenz/xray-action@v3.3.1
         with:
-          clientId: ${{ secrets.XRAY_CLIENT_ID }}
-          clientSecret: ${{ secrets.XRAY_CLIENT_SECRET }}
+          username: ${{ secrets.XRAY_CLIENT_ID }}
+          password: ${{ secrets.XRAY_CLIENT_SECRET }}
           projectKey: "TG"
           testFormat: "junit"
           testPaths: "Backend/tahelaev/target/surefire-reports/*.xml"
-          isCloud: true
+          xrayCloud: true
 
       - name: Upload test and coverage reports
         if: always()
