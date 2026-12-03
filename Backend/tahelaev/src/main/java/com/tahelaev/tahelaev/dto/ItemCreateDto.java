@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
@@ -24,6 +25,7 @@ public class ItemCreateDto {
     @Positive(message = "Item weight must be positive")
     private float weight;
 
+    @JsonProperty("isTempSensitive")
     private boolean isTempSensitive;
     private Float temp;
 }
