@@ -16,6 +16,7 @@ import java.util.UUID;
 public class RobotDto {
     private UUID id;
     private String name;
+    private String model;
     private String robotType;
     private RobotStatus status;
     private RobotLifecycle lifecycle;
@@ -34,4 +35,6 @@ public class RobotDto {
     private Float maxTempC;
     private Float targetTempC;
     private Float currentTempC;
+    private Boolean temperatureOutOfRange;
+    private String temperatureState;
 }
