@@ -4,6 +4,7 @@ import com.tahelaev.tahelaev.dto.RobotCreateRequestDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
+import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.service.RobotService;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -42,13 +44,22 @@ public class RobotController {
             @PathVariable UUID fleetId,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) RobotStatus status,
-            @RequestParam(required = false) RobotLifecycle lifecycle) {
-        return ResponseEntity.ok(robotService.getFleetRobots(fleetId, type, status, lifecycle));
+            @RequestParam(required = false) RobotLifecycle lifecycle,
+            @RequestParam(required = false) String search) {
+        return ResponseEntity.ok(robotService.getFleetRobots(fleetId, type, status, lifecycle, search));
     }
 
     @GetMapping("/fleet/{fleetId}/{robotId}")
     public ResponseEntity<RobotDto> getRobotById(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
         return ResponseEntity.ok(robotService.getRobotById(robotId, fleetId));
+    }
+
+    @PutMapping("/fleet/{fleetId}/{robotId}")
+    public ResponseEntity<RobotDto> updateRobot(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @Valid @RequestBody RobotUpdateRequestDto request) {
+        return ResponseEntity.ok(robotService.updateRobot(robotId, fleetId, request));
     }
 
     @PatchMapping("/{id}/lifecycle")
@@ -58,9 +69,9 @@ public class RobotController {
         return ResponseEntity.ok(robotService.updateLifecycle(id, request));
     }
 
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteRobot(@PathVariable UUID id) {
-        robotService.deleteRobot(id);
+    @DeleteMapping("/fleet/{fleetId}/{robotId}")
+    public ResponseEntity<Void> deleteRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+        robotService.deleteRobot(robotId, fleetId);
         return ResponseEntity.noContent().build();
     }
 

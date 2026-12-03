@@ -1,0 +1,367 @@
+package com.tahelaev.tahelaev.service;
+
+import com.tahelaev.tahelaev.domain.Fleet;
+import com.tahelaev.tahelaev.domain.Refrigerated;
+import com.tahelaev.tahelaev.domain.Robot;
+import com.tahelaev.tahelaev.domain.Standard;
+import com.tahelaev.tahelaev.dto.RobotCreateRequestDto;
+import com.tahelaev.tahelaev.dto.RobotDto;
+import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
+import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
+import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.exception.BadRequestException;
+import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.RobotRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class RobotServiceTest {
+
+    @Mock
+    private RobotRepository robotRepository;
+
+    @Mock
+    private FleetRepository fleetRepository;
+
+    @Mock
+    private AlertService alertService;
+
+    @InjectMocks
+    private RobotService robotService;
+
+    private UUID fleetAlphaId;
+    private UUID fleetBetaId;
+    private Fleet fleetAlpha;
+    private Fleet fleetBeta;
+
+    @BeforeEach
+    void setUp() {
+        fleetAlphaId = UUID.randomUUID();
+        fleetBetaId = UUID.randomUUID();
+        fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").robots(new ArrayList<>()).build();
+        fleetBeta = Fleet.builder().id(fleetBetaId).fleetName("Hospital Beta").robots(new ArrayList<>()).build();
+    }
+
+    @Test
+    void registerRobot_refrigerated_setsRegisteredOfflineAndFullBattery() {
+        RobotCreateRequestDto request = RobotCreateRequestDto.builder()
+                .name("R-01")
+                .model("MedBot M2")
+                .fleetId(fleetAlphaId)
+                .robotType("Refrigerated")
+                .maxWeight(10.0f)
+                .build();
+
+        when(fleetRepository.findById(fleetAlphaId)).thenReturn(Optional.of(fleetAlpha));
+        when(robotRepository.existsByFleetIdAndNameIgnoreCase(fleetAlphaId, "R-01")).thenReturn(false);
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> {
+            Robot saved = inv.getArgument(0);
+            saved.setId(UUID.randomUUID());
+            return saved;
+        });
+        when(robotRepository.findByFleetId(fleetAlphaId)).thenReturn(List.of());
+
+        RobotDto result = robotService.registerRobot(request);
+
+        assertNotNull(result.getId());
+        assertEquals("R-01", result.getName());
+        assertEquals("MedBot M2", result.getModel());
+        assertEquals("REFRIGERATED", result.getRobotType());
+        assertEquals(RobotLifecycle.REGISTERED, result.getLifecycle());
+        assertEquals(RobotStatus.OFFLINE, result.getStatus());
+        assertEquals(100.0f, result.getBattery());
+        assertEquals(10.0f, result.getMaxWeight());
+        assertEquals(2.0f, result.getMinTempC());
+        assertEquals(8.0f, result.getMaxTempC());
+        assertEquals(4.0f, result.getTargetTempC());
+    }
+
+    @Test
+    void registerRobot_baseTypeAlias_createsStandardRobot() {
+        RobotCreateRequestDto request = RobotCreateRequestDto.builder()
+                .name("R-02")
+                .model("MedBot S1")
+                .fleetId(fleetAlphaId)
+                .robotType("Base")
+                .maxWeight(0.1f)
+                .build();
+
+        when(fleetRepository.findById(fleetAlphaId)).thenReturn(Optional.of(fleetAlpha));
+        when(robotRepository.existsByFleetIdAndNameIgnoreCase(fleetAlphaId, "R-02")).thenReturn(false);
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(robotRepository.findByFleetId(fleetAlphaId)).thenReturn(List.of());
+
+        RobotDto result = robotService.registerRobot(request);
+
+        assertEquals("STANDARD", result.getRobotType());
+        assertEquals(0.1f, result.getMaxWeight());
+    }
+
+    @ParameterizedTest
+    @ValueSource(floats = {-1.0f, 0.0f})
+    void registerRobot_nonPositivePayloadCapacity_isRejected(float invalidCapacity) {
+        RobotCreateRequestDto request = RobotCreateRequestDto.builder()
+                .name("R-01")
+                .fleetId(fleetAlphaId)
+                .robotType("STANDARD")
+                .maxWeight(invalidCapacity)
+                .build();
+
+        BadRequestException ex = assertThrows(BadRequestException.class, () -> robotService.registerRobot(request));
+        assertEquals("Payload capacity must be greater than 0", ex.getMessage());
+        verify(robotRepository, never()).save(any());
+    }
+
+    @Test
+    void registerRobot_invalidType_isRejected() {
+        RobotCreateRequestDto request = RobotCreateRequestDto.builder()
+                .name("R-01")
+                .fleetId(fleetAlphaId)
+                .robotType("FLYING")
+                .maxWeight(5.0f)
+                .build();
+
+        when(fleetRepository.findById(fleetAlphaId)).thenReturn(Optional.of(fleetAlpha));
+        when(robotRepository.existsByFleetIdAndNameIgnoreCase(fleetAlphaId, "R-01")).thenReturn(false);
+
+        assertThrows(BadRequestException.class, () -> robotService.registerRobot(request));
+        verify(robotRepository, never()).save(any());
+    }
+
+    @Test
+    void registerRobot_duplicateNameInSameHospital_isRejectedButAllowedInAnotherHospital() {
+        RobotCreateRequestDto alphaReq = RobotCreateRequestDto.builder()
+                .name("R-01")
+                .fleetId(fleetAlphaId)
+                .robotType("STANDARD")
+                .maxWeight(10.0f)
+                .build();
+
+        when(fleetRepository.findById(fleetAlphaId)).thenReturn(Optional.of(fleetAlpha));
+        when(robotRepository.existsByFleetIdAndNameIgnoreCase(fleetAlphaId, "R-01")).thenReturn(true);
+
+        assertThrows(BadRequestException.class, () -> robotService.registerRobot(alphaReq));
+
+        RobotCreateRequestDto betaReq = RobotCreateRequestDto.builder()
+                .name("R-01")
+                .fleetId(fleetBetaId)
+                .robotType("STANDARD")
+                .maxWeight(10.0f)
+                .build();
+
+        when(fleetRepository.findById(fleetBetaId)).thenReturn(Optional.of(fleetBeta));
+        when(robotRepository.existsByFleetIdAndNameIgnoreCase(fleetBetaId, "R-01")).thenReturn(false);
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(robotRepository.findByFleetId(fleetBetaId)).thenReturn(List.of());
+
+        RobotDto betaRobot = robotService.registerRobot(betaReq);
+        assertEquals("R-01", betaRobot.getName());
+        assertEquals(fleetBetaId, betaRobot.getFleetId());
+    }
+
+    @Test
+    void updateRobot_attemptToEditOperationalStatus_isRejectedAndStatusUnchanged() {
+        UUID robotId = UUID.randomUUID();
+        Robot existing = Standard.builder()
+                .id(robotId)
+                .name("R-01")
+                .model("MedBot S1")
+                .fleet(fleetAlpha)
+                .status(RobotStatus.IDLE)
+                .lifecycle(RobotLifecycle.ACTIVE)
+                .maxWeight(10.0f)
+                .maxSpeedKm(20.0f)
+                .cargoSpaceLiters(40.0)
+                .build();
+
+        RobotUpdateRequestDto update = RobotUpdateRequestDto.builder()
+                .status(RobotStatus.CHARGING)
+                .build();
+
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.of(existing));
+
+        BadRequestException ex = assertThrows(BadRequestException.class,
+                () -> robotService.updateRobot(robotId, fleetAlphaId, update));
+        assertEquals("Operational status cannot be edited manually", ex.getMessage());
+        assertEquals(RobotStatus.IDLE, existing.getStatus());
+        verify(robotRepository, never()).save(any());
+    }
+
+    @Test
+    void updateRobot_validEditableFields_updatesRobot() {
+        UUID robotId = UUID.randomUUID();
+        Robot existing = Standard.builder()
+                .id(robotId)
+                .name("R-01")
+                .model("MedBot S1")
+                .fleet(fleetAlpha)
+                .status(RobotStatus.IDLE)
+                .lifecycle(RobotLifecycle.ACTIVE)
+                .maxWeight(10.0f)
+                .maxSpeedKm(20.0f)
+                .cargoSpaceLiters(40.0)
+                .build();
+
+        RobotUpdateRequestDto update = RobotUpdateRequestDto.builder()
+                .name("R-01-PRO")
+                .model("MedBot S2")
+                .maxWeight(12.5f)
+                .build();
+
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.of(existing));
+        when(robotRepository.existsByFleetIdAndNameIgnoreCaseAndIdNot(fleetAlphaId, "R-01-PRO", robotId))
+                .thenReturn(false);
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RobotDto updated = robotService.updateRobot(robotId, fleetAlphaId, update);
+
+        assertEquals("R-01-PRO", updated.getName());
+        assertEquals("MedBot S2", updated.getModel());
+        assertEquals(12.5f, updated.getMaxWeight());
+        assertEquals(RobotStatus.IDLE, updated.getStatus());
+    }
+
+    @Test
+    void updateRobot_otherHospital_throwsNotFound() {
+        UUID robotId = UUID.randomUUID();
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class,
+                () -> robotService.updateRobot(robotId, fleetAlphaId, RobotUpdateRequestDto.builder().name("X").build()));
+    }
+
+    @Test
+    void getFleetRobots_filtersByBaseTypeStatusAndSearch() {
+        Robot r1 = Refrigerated.builder()
+                .id(UUID.randomUUID()).name("R-01").model("MedBot M2")
+                .fleet(fleetAlpha).status(RobotStatus.IDLE).lifecycle(RobotLifecycle.ACTIVE).maxWeight(10.0f)
+                .maxSpeedKm(18.0f).cargoSpaceLiters(35.0).build();
+        Robot r2 = Standard.builder()
+                .id(UUID.randomUUID()).name("R-02").model("MedBot S1")
+                .fleet(fleetAlpha).status(RobotStatus.CHARGING).lifecycle(RobotLifecycle.ACTIVE).maxWeight(10.0f)
+                .maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+        Robot r3 = Standard.builder()
+                .id(UUID.randomUUID()).name("R-03").model("MedBot S2")
+                .fleet(fleetAlpha).status(RobotStatus.IDLE).lifecycle(RobotLifecycle.ACTIVE).maxWeight(10.0f)
+                .maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        when(robotRepository.findByFleetId(fleetAlphaId)).thenReturn(List.of(r1, r2, r3));
+
+        List<RobotDto> filtered = robotService.getFleetRobots(fleetAlphaId, "Base", RobotStatus.IDLE, null, null);
+        assertEquals(1, filtered.size());
+        assertEquals("R-03", filtered.get(0).getName());
+
+        List<RobotDto> searchedByModel = robotService.getFleetRobots(fleetAlphaId, null, null, null, "m2");
+        assertEquals(1, searchedByModel.size());
+        assertEquals("R-01", searchedByModel.get(0).getName());
+    }
+
+    @Test
+    void deleteRobot_registeredRobotIsDeleted_activeRobotIsRejected() {
+        UUID r4Id = UUID.randomUUID();
+        Robot r4 = Standard.builder()
+                .id(r4Id).name("R-04").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.REGISTERED).status(RobotStatus.OFFLINE)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+        fleetAlpha.getRobots().add(r4);
+
+        when(robotRepository.findByIdAndFleetId(r4Id, fleetAlphaId)).thenReturn(Optional.of(r4));
+        when(robotRepository.findByFleetId(fleetAlphaId)).thenReturn(List.of());
+
+        robotService.deleteRobot(r4Id, fleetAlphaId);
+
+        verify(robotRepository).delete(r4);
+        verify(robotRepository).flush();
+        verify(fleetRepository).save(fleetAlpha);
+        assertEquals(0, fleetAlpha.getNoOfRobots());
+
+        UUID r1Id = UUID.randomUUID();
+        Robot r1 = Standard.builder()
+                .id(r1Id).name("R-01").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        when(robotRepository.findByIdAndFleetId(r1Id, fleetAlphaId)).thenReturn(Optional.of(r1));
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> robotService.deleteRobot(r1Id, fleetAlphaId));
+        assertEquals("Retire this robot instead", ex.getMessage());
+        verify(robotRepository, never()).delete(r1);
+    }
+
+    @Test
+    void deleteRobot_otherHospital_throwsNotFound() {
+        UUID robotId = UUID.randomUUID();
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.empty());
+
+        assertThrows(ResourceNotFoundException.class, () -> robotService.deleteRobot(robotId, fleetAlphaId));
+    }
+
+    @Test
+    void updateTelemetry_idleRobotBelow20PercentGoesToChargingEvenIfStatusIdleIsSent() {
+        UUID robotId = UUID.randomUUID();
+        Robot r2 = Standard.builder()
+                .id(robotId).name("R-02").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE).battery(25.0f)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        RobotTelemetryDto telemetry = RobotTelemetryDto.builder()
+                .status(RobotStatus.IDLE)
+                .battery(19.0f)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(r2));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RobotDto updated = robotService.updateTelemetry(robotId, telemetry);
+
+        assertEquals(RobotStatus.CHARGING, updated.getStatus());
+        verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.LOW_BATTERY), any(), eq(19.0f));
+    }
+
+    @Test
+    void updateTelemetry_nonActiveRobotIsNotSimulated() {
+        UUID robotId = UUID.randomUUID();
+        Robot r5 = Standard.builder()
+                .id(robotId).name("R-05").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.OUT_OF_SERVICE).status(RobotStatus.OFFLINE).battery(80.0f)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        RobotTelemetryDto telemetry = RobotTelemetryDto.builder()
+                .status(RobotStatus.EN_ROUTE)
+                .battery(50.0f)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(r5));
+
+        RobotDto result = robotService.updateTelemetry(robotId, telemetry);
+
+        assertEquals(RobotStatus.OFFLINE, result.getStatus());
+        assertEquals(80.0f, result.getBattery());
+        verify(robotRepository, never()).save(any());
+    }
+}
