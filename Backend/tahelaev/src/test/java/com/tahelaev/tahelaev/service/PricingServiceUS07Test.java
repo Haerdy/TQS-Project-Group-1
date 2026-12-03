@@ -94,6 +94,20 @@ class PricingServiceUS07Test {
         assertThat(after).isEqualTo(37.65f);
     }
 
+    @Test
+    @Requirement("TG-13")
+    void preview_multipliesEachMedicineByItsQuantity() {
+        when(fleetRepository.findById(fleet.getId())).thenReturn(Optional.of(fleet));
+        ItemCreateDto paracetamol = item("Paracetamol 500 mg", 3.50f, false);
+        paracetamol.setQuantity(2);
+
+        PricePreviewResponseDto preview = pricingService.calculatePricePreview(
+                request(2f, paracetamol, item("Ibuprofen 400 mg", 4.00f, false)));
+
+        // 2 x 3.50 + 1 x 4.00 (quantity omitted = 1)
+        assertThat(preview.getMedicinesTotal()).isEqualTo(11.00f);
+    }
+
     @ParameterizedTest(name = "parcel {0} € -> hospital fee {1} €")
     @CsvSource({
             "1.25, 0.13",  // 0.125 rounds half-up

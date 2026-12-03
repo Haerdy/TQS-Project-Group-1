@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tahelaev.tahelaev.enums.Size;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -34,6 +35,7 @@ public class ParcelCreateRequestDto {
     @Builder.Default
     private Size size = Size.M;
 
+    @JsonProperty("isUrgent")
     private boolean isUrgent;
     private LocalDateTime pickupDeadline;
     private float distanceKm;
