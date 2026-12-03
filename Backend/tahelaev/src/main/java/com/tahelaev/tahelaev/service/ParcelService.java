@@ -15,6 +15,7 @@ import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.EndUserRepository;
@@ -74,7 +75,8 @@ public class ParcelService {
         Parcel parcel = Parcel.builder()
                 .trackingCode(newTrackingCode())
                 .pickupCode(newPickupCode())
-                .size(request.getSize())
+                // Jackson builds the DTO through its constructor, so @Builder.Default does not apply.
+                .size(request.getSize() == null ? Size.M : request.getSize())
                 .weight(totalWeight)
                 .needsRefrigeration(needsRefrigeration)
                 .pickupAddress(request.getPickupAddress())
