@@ -141,6 +141,29 @@ class ParcelServiceUS06Test {
                 .hasMessage("Hospital not found");
     }
 
+    @Test
+    @Requirement("TG-13")
+    void getParcelById_whenOrderDoesNotExist_returnsNotFound() {
+        when(parcelRepository.findById(404L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> parcelService.getParcelById(404L))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Order not found");
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void orderLists_showTheUrgentTagToTheEndUserAndTheSystemAdmin() {
+        Parcel urgent = Parcel.builder().id(1L).isUrgent(true).fleet(fleet).endUser(endUser).build();
+        when(parcelRepository.findByEndUserIdOrderByCreatedAtDesc(endUser.getId())).thenReturn(List.of(urgent));
+        when(parcelRepository.findByFleetIdOrderByCreatedAtDesc(fleet.getId())).thenReturn(List.of(urgent));
+
+        assertThat(parcelService.getParcelsByEndUser(endUser.getId())).singleElement()
+                .satisfies(order -> assertThat(order.isUrgent()).isTrue());
+        assertThat(parcelService.getParcelsByFleet(fleet.getId())).singleElement()
+                .satisfies(order -> assertThat(order.isUrgent()).isTrue());
+    }
+
     private void activeRobots(Robot... robots) {
         when(robotRepository.findByFleetIdAndLifecycle(fleet.getId(), RobotLifecycle.ACTIVE))
                 .thenReturn(List.of(robots));

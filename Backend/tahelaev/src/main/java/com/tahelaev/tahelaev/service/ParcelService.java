@@ -40,6 +40,7 @@ public class ParcelService {
     static final String WEIGHT_NOT_POSITIVE = "Order weight must be greater than zero";
     static final String END_USER_NOT_FOUND = "End user not found";
     static final String HOSPITAL_NOT_FOUND = "Hospital not found";
+    static final String ORDER_NOT_FOUND = "Order not found";
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -101,20 +102,30 @@ public class ParcelService {
         throw new UnsupportedOperationException("Not implemented yet");
     }
 
+    @Transactional(readOnly = true)
     public ParcelDto getParcelById(Long parcelId) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return parcelRepository.findById(parcelId)
+                .map(this::toDto)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
     }
 
+    @Transactional(readOnly = true)
     public ParcelDto getParcelByTrackingCode(String trackingCode) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return parcelRepository.findByTrackingCode(trackingCode)
+                .map(this::toDto)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
     }
 
+    /** System Admin's order list, newest first; urgent orders keep their flag (US06). */
+    @Transactional(readOnly = true)
     public List<ParcelDto> getParcelsByFleet(UUID fleetId) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return parcelRepository.findByFleetIdOrderByCreatedAtDesc(fleetId).stream().map(this::toDto).toList();
     }
 
+    /** End User's order list, newest first. */
+    @Transactional(readOnly = true)
     public List<ParcelDto> getParcelsByEndUser(UUID endUserId) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        return parcelRepository.findByEndUserIdOrderByCreatedAtDesc(endUserId).stream().map(this::toDto).toList();
     }
 
     public ParcelDto toDto(Parcel parcel) {
