@@ -74,3 +74,17 @@ jobs:
             Backend/tahelaev/target/surefire-reports/
             Backend/tahelaev/target/site/jacoco/
           if-no-files-found: ignore
+
+  deploy:
+    name: Deploy backend
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out deployment revision
+        uses: actions/checkout@v4
+
+      - name: Deploy with Docker Compose
+        run: docker compose -p tahelaev up --build --detach backend postgres
