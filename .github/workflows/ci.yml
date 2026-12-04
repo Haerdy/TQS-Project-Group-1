@@ -55,7 +55,7 @@ jobs:
           ./mvnw -B clean verify
 
       - name: Import test results to Xray
-        if: always()
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
         uses: mikepenz/xray-action@v3.3.1
         with:
           username: ${{ secrets.XRAY_CLIENT_ID }}
