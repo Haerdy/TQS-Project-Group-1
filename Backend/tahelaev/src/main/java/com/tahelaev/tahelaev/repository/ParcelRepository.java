@@ -2,7 +2,6 @@ package com.tahelaev.tahelaev.repository;
 
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
-import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
@@ -18,11 +17,4 @@ public interface ParcelRepository extends JpaRepository<Parcel, Long> {
     List<Parcel> findByFleetIdAndStatus(UUID fleetId, ParcelStatus status);
     List<Parcel> findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(UUID fleetId, ParcelStatus status);
     List<Parcel> findByRobotId(UUID robotId);
-
-    /** Order lists load their items in the same query to avoid N+1 selects (SLO2). */
-    @EntityGraph(attributePaths = "items")
-    List<Parcel> findByFleetIdOrderByCreatedAtDesc(UUID fleetId);
-
-    @EntityGraph(attributePaths = "items")
-    List<Parcel> findByEndUserIdOrderByCreatedAtDesc(UUID endUserId);
 }
