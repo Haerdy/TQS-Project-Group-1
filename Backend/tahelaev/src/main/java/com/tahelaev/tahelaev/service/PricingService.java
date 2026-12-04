@@ -43,9 +43,7 @@ public class PricingService {
                 .orElseThrow(() -> new ResourceNotFoundException(HOSPITAL_NOT_FOUND));
 
         boolean needsRefrigeration = request.getItems().stream().anyMatch(ItemCreateDto::isTempSensitive);
-        BigDecimal parcelValue = request.getItems().stream()
-                .map(item -> lineValue(item.getValue(), item.getQuantity() == null ? 1 : item.getQuantity()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal parcelValue = sum(request.getItems().stream().map(ItemCreateDto::getValue).toList());
 
         DeliveryCost cost = compute(fleet, request.getDistanceKm(), parcelValue, needsRefrigeration);
 
@@ -62,9 +60,7 @@ public class PricingService {
     }
 
     public DeliveryCost computeDeliveryCost(Fleet fleet, float distanceKm, List<Item> items, boolean needsRefrigeration) {
-        BigDecimal parcelValue = items.stream()
-                .map(item -> lineValue(item.getValue(), item.getQuantity()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        BigDecimal parcelValue = sum(items.stream().map(Item::getValue).toList());
         return compute(fleet, distanceKm, parcelValue, needsRefrigeration);
     }
 
@@ -109,8 +105,8 @@ public class PricingService {
                 .build();
     }
 
-    private static BigDecimal lineValue(float unitValue, int quantity) {
-        return decimal(unitValue).multiply(BigDecimal.valueOf(quantity));
+    private static BigDecimal sum(List<Float> values) {
+        return values.stream().map(PricingService::decimal).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     private static BigDecimal percentOf(BigDecimal amount, BigDecimal percent) {
