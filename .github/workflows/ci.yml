@@ -63,6 +63,7 @@ jobs:
           projectKey: "TG"
           testFormat: "junit"
           testPaths: "Backend/tahelaev/target/TEST-*.xml"
+          testExecKey: "TG-227"
           xrayCloud: true
 
       - name: Upload test and coverage reports
