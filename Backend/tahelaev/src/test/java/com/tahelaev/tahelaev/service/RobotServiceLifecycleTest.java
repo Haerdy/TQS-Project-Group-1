@@ -334,4 +334,126 @@ class RobotServiceLifecycleTest {
         assertEquals(4.0f, dto.getTargetTempC());
         assertEquals(4.2f, dto.getCurrentTempC());
     }
+
+    @ParameterizedTest
+    @Requirement("TG-11")
+    @CsvSource({
+            "CREATED, OUT_OF_SERVICE",
+            "CREATED, RETIRED",
+            "ASSIGNED, OUT_OF_SERVICE",
+            "ASSIGNED, RETIRED",
+            "IN_TRANSIT, OUT_OF_SERVICE",
+            "IN_TRANSIT, RETIRED"
+    })
+    void robotWithNonTerminalParcelCannotBeTakenOutOfServiceOrRetired(
+            ParcelStatus parcelStatus,
+            RobotLifecycle target
+    ) {
+        UUID robotId = UUID.randomUUID();
+        Parcel activeParcel = Parcel.builder()
+                .id(102L)
+                .trackingCode("O-102")
+                .pickupCode("1234")
+                .size(Size.S)
+                .weight(1.0f)
+                .deliveryAddress("Ward 3")
+                .pickupAddress("Pharmacy")
+                .status(parcelStatus)
+                .build();
+
+        Standard robot = Standard.builder()
+                .id(robotId)
+                .name("R-01")
+                .lifecycle(RobotLifecycle.ACTIVE)
+                .status(RobotStatus.IDLE)
+                .currentParcel(activeParcel)
+                .maxSpeedKm(15.0f)
+                .maxWeight(10.0f)
+                .cargoSpaceLiters(20.0)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+
+        RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(target);
+        InvalidLifecycleTransitionException ex = assertThrows(
+                InvalidLifecycleTransitionException.class,
+                () -> robotService.updateLifecycle(robotId, request)
+        );
+
+        assertEquals("Robot has an active delivery", ex.getMessage());
+        assertEquals(RobotLifecycle.ACTIVE, robot.getLifecycle());
+        verify(robotRepository, never()).save(any());
+        verify(robotLifecycleLogRepository, never()).save(any());
+    }
+
+    @ParameterizedTest
+    @Requirement("TG-11")
+    @CsvSource({
+            "PAUSED, OUT_OF_SERVICE",
+            "PAUSED, RETIRED"
+    })
+    void pausedRobotCannotBeTakenOutOfServiceOrRetired(
+            RobotStatus status,
+            RobotLifecycle target
+    ) {
+        UUID robotId = UUID.randomUUID();
+        Standard robot = Standard.builder()
+                .id(robotId)
+                .name("R-01")
+                .lifecycle(RobotLifecycle.ACTIVE)
+                .status(status)
+                .currentParcel(null)
+                .maxSpeedKm(15.0f)
+                .maxWeight(10.0f)
+                .cargoSpaceLiters(20.0)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+
+        RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(target);
+        InvalidLifecycleTransitionException ex = assertThrows(
+                InvalidLifecycleTransitionException.class,
+                () -> robotService.updateLifecycle(robotId, request)
+        );
+
+        assertEquals("Robot has an active delivery", ex.getMessage());
+        assertEquals(RobotLifecycle.ACTIVE, robot.getLifecycle());
+        verify(robotRepository, never()).save(any());
+        verify(robotLifecycleLogRepository, never()).save(any());
+    }
+
+    @Test
+    @Requirement("TG-11")
+    void updateLifecycleDefaultsChangedByToSystemWhenNullOrBlank() {
+        UUID robotId = UUID.randomUUID();
+        Standard robot = Standard.builder()
+                .id(robotId)
+                .name("R-01")
+                .lifecycle(RobotLifecycle.REGISTERED)
+                .status(RobotStatus.OFFLINE)
+                .maxSpeedKm(15.0f)
+                .maxWeight(10.0f)
+                .cargoSpaceLiters(20.0)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+
+        // Caso 1: changedBy null
+        robotService.updateLifecycle(robotId, new RobotLifecycleUpdateDto(RobotLifecycle.ACTIVE));
+
+        // Caso 2: changedBy blank ("   ")
+        robotService.updateLifecycle(robotId, RobotLifecycleUpdateDto.builder()
+                .lifecycle(RobotLifecycle.OUT_OF_SERVICE)
+                .changedBy("   ")
+                .build());
+
+        ArgumentCaptor<RobotLifecycleLog> logCaptor = ArgumentCaptor.forClass(RobotLifecycleLog.class);
+        verify(robotLifecycleLogRepository, org.mockito.Mockito.times(2)).save(logCaptor.capture());
+
+        List<RobotLifecycleLog> logs = logCaptor.getAllValues();
+        assertEquals("system", logs.get(0).getChangedBy());
+        assertEquals("system", logs.get(1).getChangedBy());
+    }
 }
