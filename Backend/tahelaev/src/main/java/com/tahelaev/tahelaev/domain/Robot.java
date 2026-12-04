@@ -50,6 +50,9 @@ public abstract class Robot {
     @Column(name = "name", nullable = false)
     private String name;
 
+    @Column(name = "model")
+    private String model;
+
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false)
     @Builder.Default
