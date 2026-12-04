@@ -1,6 +1,8 @@
 package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Fleet;
+
+import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.domain.Standard;
@@ -14,6 +16,7 @@ import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
+import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
@@ -36,6 +39,7 @@ public class RobotService {
 
     private final RobotRepository robotRepository;
     private final FleetRepository fleetRepository;
+    private final AlertService alertService;
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {
@@ -249,8 +253,65 @@ public class RobotService {
         updateFleetRobotCounts(fleet);
     }
 
+    @Transactional
     public RobotDto updateTelemetry(UUID robotId, RobotTelemetryDto telemetry) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        Robot robot = robotRepository.findById(robotId)
+                .orElseThrow(() -> new ResourceNotFoundException("Robot not found with id: " + robotId));
+
+        // US05: Robots that are not Active are not simulated
+        if (robot.getLifecycle() != RobotLifecycle.ACTIVE) {
+            return toDto(robot);
+        }
+
+        if (telemetry.getLocation() != null) {
+            robot.setLocation(new Location(telemetry.getLocation().getLatitude(), telemetry.getLocation().getLongitude()));
+        }
+
+        if (telemetry.getMileageDeltaKm() != null && telemetry.getMileageDeltaKm() > 0) {
+            robot.setMileageKm(robot.getMileageKm() + telemetry.getMileageDeltaKm());
+        }
+
+        if (telemetry.getStatus() != null) {
+            robot.setStatus(telemetry.getStatus());
+        }
+
+        if (telemetry.getBattery() != null) {
+            robot.setBattery(telemetry.getBattery());
+
+            // BR8: Low battery alert threshold 20%
+            if (robot.getBattery() < 20.0f) {
+                alertService.createAlert(
+                        robot.getFleet().getId(),
+                        robot.getId(),
+                        AlertType.LOW_BATTERY,
+                        String.format("Low battery: %s (%.0f %%)", robot.getName(), robot.getBattery()),
+                        robot.getBattery()
+                );
+
+                if (robot.getStatus() == RobotStatus.IDLE) {
+                    robot.setStatus(RobotStatus.CHARGING);
+                }
+            } else if (robot.getBattery() >= 100.0f && robot.getStatus() == RobotStatus.CHARGING) {
+                robot.setStatus(RobotStatus.IDLE);
+            }
+        }
+
+        if (robot instanceof Refrigerated refrigerated && telemetry.getCurrentTempC() != null) {
+            refrigerated.setCurrentTempC(telemetry.getCurrentTempC());
+
+            // BR9: Refrigerated safe range 2.0 to 8.0 °C
+            if (refrigerated.getCurrentTempC() < 2.0f || refrigerated.getCurrentTempC() > 8.0f) {
+                alertService.createAlert(
+                        robot.getFleet().getId(),
+                        robot.getId(),
+                        AlertType.TEMP_OUT_OF_RANGE,
+                        String.format("Temperature out of range: %s (%.1f °C)", robot.getName(), refrigerated.getCurrentTempC()),
+                        refrigerated.getCurrentTempC()
+                );
+            }
+        }
+
+        return toDto(robotRepository.save(robot));
     }
 
     @Transactional

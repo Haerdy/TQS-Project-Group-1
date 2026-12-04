@@ -70,6 +70,7 @@ public class RobotController {
         return ResponseEntity.ok(robotService.updateLifecycle(robotId, fleetId, request));
     }
 
+
     @DeleteMapping("/fleet/{fleetId}/{robotId}")
     public ResponseEntity<Void> deleteRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
         robotService.deleteRobot(robotId, fleetId);

@@ -13,6 +13,8 @@ import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
+import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
+import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
@@ -34,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -46,6 +49,9 @@ class RobotServiceTest {
 
     @Mock
     private FleetRepository fleetRepository;
+
+    @Mock
+    private AlertService alertService;
 
     @InjectMocks
     private RobotService robotService;
@@ -373,5 +379,50 @@ class RobotServiceTest {
 
         assertThrows(ResourceNotFoundException.class, () -> robotService.pauseRobot(robotId, fleetBetaId));
         assertThrows(ResourceNotFoundException.class, () -> robotService.resumeRobot(robotId, fleetBetaId));
+    }
+
+    @Test
+    void updateTelemetry_idleRobotBelow20PercentGoesToChargingEvenIfStatusIdleIsSent() {
+        UUID robotId = UUID.randomUUID();
+        Robot r2 = Standard.builder()
+                .id(robotId).name("R-02").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE).battery(25.0f)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        RobotTelemetryDto telemetry = RobotTelemetryDto.builder()
+                .status(RobotStatus.IDLE)
+                .battery(19.0f)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(r2));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RobotDto updated = robotService.updateTelemetry(robotId, telemetry);
+
+        assertEquals(RobotStatus.CHARGING, updated.getStatus());
+        verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.LOW_BATTERY), any(), eq(19.0f));
+    }
+
+    @Test
+    void updateTelemetry_nonActiveRobotIsNotSimulated() {
+        UUID robotId = UUID.randomUUID();
+        Robot r5 = Standard.builder()
+                .id(robotId).name("R-05").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.OUT_OF_SERVICE).status(RobotStatus.OFFLINE).battery(80.0f)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        RobotTelemetryDto telemetry = RobotTelemetryDto.builder()
+                .status(RobotStatus.EN_ROUTE)
+                .battery(50.0f)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(r5));
+
+        RobotDto result = robotService.updateTelemetry(robotId, telemetry);
+
+        assertEquals(RobotStatus.OFFLINE, result.getStatus());
+        assertEquals(80.0f, result.getBattery());
+        verify(robotRepository, never()).save(any());
+    }
     }
 }
