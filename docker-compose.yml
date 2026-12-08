@@ -1,20 +1,6 @@
-services:
-  backend:
-    build:
-      context: ./Backend/tahelaev
-      dockerfile: Dockerfile
-    container_name: tahelaev-backend
-    restart: unless-stopped
-    environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tahelaev_db
-      SPRING_DATASOURCE_USERNAME: tahelaev_user
-      SPRING_DATASOURCE_PASSWORD: tahelaev_pass
-    depends_on:
-      postgres:
-        condition: service_healthy
-    ports:
-      - "8080:8080"
+version: '3.8'
 
+services:
   postgres:
     image: postgres:16-alpine
     container_name: tahelaev-postgres
