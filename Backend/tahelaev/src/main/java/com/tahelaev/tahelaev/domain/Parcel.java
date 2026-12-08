@@ -2,6 +2,8 @@ package com.tahelaev.tahelaev.domain;
 
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.Size;
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.AttributeOverrides;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
@@ -77,6 +79,13 @@ public class Parcel {
 
     @Column(name = "pickup_address", nullable = false)
     private String pickupAddress;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "latitude", column = @Column(name = "pickup_latitude")),
+            @AttributeOverride(name = "longitude", column = @Column(name = "pickup_longitude"))
+    })
+    private Location pickupLocation;
 
     @Column(name = "is_urgent", nullable = false)
     @Builder.Default

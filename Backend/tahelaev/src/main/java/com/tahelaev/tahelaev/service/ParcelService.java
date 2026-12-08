@@ -141,6 +141,9 @@ public class ParcelService {
                 .storageTemperature(parcel.getStorageTemperature())
                 .deliveryAddress(parcel.getDeliveryAddress())
                 .status(parcel.getStatus())
+                .statusMessage(parcel.getStatus() == ParcelStatus.CREATED && parcel.getRobot() == null
+                        ? "Waiting for a robot"
+                        : null)
                 .createdAt(parcel.getCreatedAt())
                 .pickupDeadline(parcel.getPickupDeadline())
                 .pickupAddress(parcel.getPickupAddress())
