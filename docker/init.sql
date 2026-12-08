@@ -131,6 +131,15 @@ ALTER TABLE robots
     ADD CONSTRAINT fk_robots_current_parcel
     FOREIGN KEY (current_parcel_id) REFERENCES parcels(id) ON DELETE SET NULL;
 
+-- Status history of each order (US08); SLO4 and SLO7 are measured from it
+CREATE TABLE IF NOT EXISTS parcel_status_changes (
+    id BIGSERIAL PRIMARY KEY,
+    parcel_id BIGINT NOT NULL REFERENCES parcels(id) ON DELETE CASCADE,
+    status VARCHAR(50) NOT NULL,
+    changed_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_parcel_status_changes_parcel ON parcel_status_changes (parcel_id, changed_at);
+
 -- Items table
 CREATE TABLE IF NOT EXISTS items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
@@ -345,6 +354,14 @@ UPDATE robots SET current_parcel_id = 1 WHERE id = 'r1010101-0004-0000-0000-0000
 UPDATE robots SET current_parcel_id = 2 WHERE id = 'r1010101-0001-0000-0000-000000000001';
 UPDATE robots SET current_parcel_id = 3 WHERE id = 'r2020202-0001-0000-0000-000000000001';
 UPDATE robots SET current_parcel_id = 4 WHERE id = 'r2020202-0005-0000-0000-000000000005';
+
+-- Status history of the 4 seeded parcels: created, then assigned
+INSERT INTO parcel_status_changes (parcel_id, status, changed_at)
+SELECT p.id, h.status, p.created_at + h.offset_time
+FROM parcels p
+CROSS JOIN (VALUES ('CREATED', INTERVAL '0 minutes'), ('ASSIGNED', INTERVAL '1 minute')) AS h(status, offset_time)
+WHERE p.id IN (1, 2, 3, 4)
+  AND NOT EXISTS (SELECT 1 FROM parcel_status_changes c WHERE c.parcel_id = p.id);
 
 -- I. Insert 20 Pharmaceutical Items
 INSERT INTO items (id, name, value, iva, weight, is_temp_sensitive, temp, parcel_id)

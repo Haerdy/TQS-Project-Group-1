@@ -5,6 +5,7 @@ import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Item;
 import com.tahelaev.tahelaev.domain.Parcel;
+import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.dto.DeliveryCostDto;
@@ -12,8 +13,10 @@ import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.ItemDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
+import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
+import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
@@ -29,6 +32,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -50,6 +54,7 @@ public class ParcelService {
     private final FleetRepository fleetRepository;
     private final RobotRepository robotRepository;
     private final PricingService pricingService;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * Creates an order (US06) after checking BR3 (weight) and BR4 (refrigeration),
@@ -72,6 +77,7 @@ public class ParcelService {
 
         checkRobotsCanCarry(fleet, totalWeight, needsRefrigeration);
 
+        LocalDateTime createdAt = LocalDateTime.now();
         Parcel parcel = Parcel.builder()
                 .trackingCode(newTrackingCode())
                 .pickupCode(newPickupCode())
@@ -84,7 +90,7 @@ public class ParcelService {
                 .pickupDeadline(request.getPickupDeadline())
                 .isUrgent(request.isUrgent())
                 .status(ParcelStatus.CREATED)
-                .createdAt(LocalDateTime.now())
+                .createdAt(createdAt)
                 .endUser(endUser)
                 .fleet(fleet)
                 .deliveryCost(pricingService.computeDeliveryCost(
@@ -92,8 +98,22 @@ public class ParcelService {
                 .build();
         items.forEach(item -> item.setParcel(parcel));
         parcel.getItems().addAll(items);
+        recordStatus(parcel, ParcelStatus.CREATED, createdAt);
 
         return toDto(parcelRepository.save(parcel));
+    }
+
+    /**
+     * The single entry point for status changes (US08): updates the order, appends the change to its
+     * history and notifies open order pages. Dispatch, reassignment and recall must use it too,
+     * because SLO4 and SLO7 are measured from this history.
+     */
+    @Transactional
+    public void changeStatus(Parcel parcel, ParcelStatus newStatus) {
+        LocalDateTime changedAt = LocalDateTime.now();
+        parcel.setStatus(newStatus);
+        recordStatus(parcel, newStatus, changedAt);
+        eventPublisher.publishEvent(new ParcelStatusChangedEvent(parcel.getId(), newStatus, changedAt));
     }
 
     public ParcelDto cancelParcel(Long parcelId) {
@@ -150,7 +170,18 @@ public class ParcelService {
                 .robotId(parcel.getRobot() == null ? null : parcel.getRobot().getId())
                 .fleetId(parcel.getFleet() == null ? null : parcel.getFleet().getId())
                 .items(parcel.getItems().stream().map(ParcelService::toDto).toList())
+                .statusHistory(parcel.getStatusHistory().stream()
+                        .map(change -> new ParcelStatusChangeDto(change.getStatus(), change.getChangedAt()))
+                        .toList())
                 .build();
+    }
+
+    private static void recordStatus(Parcel parcel, ParcelStatus status, LocalDateTime changedAt) {
+        parcel.getStatusHistory().add(ParcelStatusChange.builder()
+                .parcel(parcel)
+                .status(status)
+                .changedAt(changedAt)
+                .build());
     }
 
     /** BR4 first (a refrigerated robot must exist), then BR3 (the order must fit the largest suitable robot). */
