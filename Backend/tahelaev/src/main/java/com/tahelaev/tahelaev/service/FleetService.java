@@ -8,9 +8,6 @@ import com.tahelaev.tahelaev.dto.InstancePricePolicyDto;
 import java.util.List;
 import java.util.UUID;
 
-import org.springframework.stereotype.Service;
-
-@Service 
 public class FleetService {
 
     public FleetDto createFleet(FleetCreateRequestDto request) {

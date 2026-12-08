@@ -42,10 +42,6 @@ public class Item {
     @Column(name = "weight", nullable = false)
     private float weight;
 
-    @Column(name = "quantity", nullable = false)
-    @Builder.Default
-    private int quantity = 1;
-
     @Column(name = "is_temp_sensitive", nullable = false)
     private boolean isTempSensitive;
 

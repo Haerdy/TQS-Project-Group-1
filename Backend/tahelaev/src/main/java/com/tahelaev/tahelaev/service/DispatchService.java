@@ -4,9 +4,6 @@ import com.tahelaev.tahelaev.domain.Parcel;
 
 import java.util.UUID;
 
-import org.springframework.stereotype.Service;
-
-@Service 
 public class DispatchService {
 
     public boolean dispatchOrder(Parcel parcel) {
