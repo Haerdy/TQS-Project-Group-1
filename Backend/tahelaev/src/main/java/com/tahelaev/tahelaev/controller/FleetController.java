@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.UUID;
+import jakarta.servlet.http.HttpSession;
+import com.tahelaev.tahelaev.service.AuthService;
 
 @RestController
 @RequestMapping("/api/fleets")
@@ -25,20 +27,24 @@ import java.util.UUID;
 public class FleetController {
 
     private final FleetService fleetService;
+    private final AuthService authService;
 
     @PostMapping
-    public ResponseEntity<FleetDto> createFleet(@Valid @RequestBody FleetCreateRequestDto request) {
+    public ResponseEntity<FleetDto> createFleet(@Valid @RequestBody FleetCreateRequestDto request, HttpSession session) {
+        authService.requireRole(session, "PLATFORM_ADMIN");
         FleetDto fleet = fleetService.createFleet(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(fleet);
     }
 
     @GetMapping
-    public ResponseEntity<List<FleetDto>> getAllFleets() {
+    public ResponseEntity<List<FleetDto>> getAllFleets(HttpSession session) {
+        authService.requireRole(session, "PLATFORM_ADMIN");
         return ResponseEntity.ok(fleetService.getAllFleets());
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<FleetDto> getFleetById(@PathVariable UUID id) {
+    public ResponseEntity<FleetDto> getFleetById(@PathVariable UUID id, HttpSession session) {
+        authService.permittedFleet(id, session);
         return ResponseEntity.ok(fleetService.getFleetById(id));
     }
 

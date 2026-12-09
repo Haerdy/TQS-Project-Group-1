@@ -18,6 +18,8 @@ import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
 import java.util.UUID;
+import jakarta.servlet.http.HttpSession;
+import com.tahelaev.tahelaev.service.AuthService;
 
 @RestController
 @RequestMapping("/api/parcels")
@@ -25,6 +27,7 @@ import java.util.UUID;
 public class ParcelController {
 
     private final ParcelService parcelService;
+    private final AuthService authService;
 
     @PostMapping
     public ResponseEntity<ParcelDto> createParcel(@Valid @RequestBody ParcelCreateRequestDto request) {
@@ -43,7 +46,8 @@ public class ParcelController {
     }
 
     @GetMapping("/fleet/{fleetId}")
-    public ResponseEntity<List<ParcelDto>> getParcelsByFleet(@PathVariable UUID fleetId) {
+    public ResponseEntity<List<ParcelDto>> getParcelsByFleet(@PathVariable UUID fleetId, HttpSession session) {
+        authService.permittedFleet(fleetId, session);
         return ResponseEntity.ok(parcelService.getParcelsByFleet(fleetId));
     }
 

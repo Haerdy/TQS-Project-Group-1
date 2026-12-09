@@ -44,6 +44,9 @@ function safeJson(text) {
 }
 
 export const api = {
+  login: (email, password) => request('POST', '/auth/login', { email, password }),
+  logout: () => request('POST', '/auth/logout'),
+  openSupport: (fleetId) => request('POST', `/auth/support/${fleetId}`),
   // Orders (US06, US08)
   createOrder: (order) => request('POST', '/parcels', order),
   getOrder: (id) => request('GET', `/parcels/${id}`),

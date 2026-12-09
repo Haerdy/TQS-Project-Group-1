@@ -4,7 +4,7 @@ import { FLEETS } from '../seed';
 import { Alert, Card, Empty, euro, useLoad } from '../components/ui';
 
 /** US01: onboard hospitals (tenants) with their first System Admin. */
-export function Hospitals({ user }) {
+export function Hospitals({ user, onSupport }) {
   const { data, error, reload } = useLoad(() => api.fleets(), []);
   const [form, setForm] = useState({ fleetName: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
   const [formError, setFormError] = useState(null);
@@ -45,7 +45,10 @@ export function Hospitals({ user }) {
                     {f.systemAdminEmail && ` · ${f.systemAdminEmail}`}
                   </div>
                 </div>
-                <span className="badge badge-delivered">Active</span>
+                <div className="row">
+                  <span className="badge badge-delivered">Active</span>
+                  <button className="btn btn-sm" onClick={() => onSupport(f)}>Open read-only</button>
+                </div>
               </li>
             ))}
           </ul>

@@ -25,7 +25,7 @@ const NAV = {
 
 const loadUser = () => {
   try {
-    return PERSONAS.find((p) => p.id === localStorage.getItem('tl-user')) || null;
+    return JSON.parse(localStorage.getItem('tl-user')) || null;
   } catch {
     return null;
   }
@@ -38,12 +38,13 @@ export default function App() {
   const [flash, setFlash] = useState(null);
 
   const login = (p) => {
-    try { localStorage.setItem('tl-user', p.id); } catch { /* ignore */ }
+    try { localStorage.setItem('tl-user', JSON.stringify(p)); } catch { /* ignore */ }
     setUser(p);
     setPage(NAV[p.role][0].id);
     setOrder(null);
   };
-  const logout = () => {
+  const logout = async () => {
+    try { await api.logout(); } catch { /* ignore */ }
     try { localStorage.removeItem('tl-user'); } catch { /* ignore */ }
     setUser(null);
   };
@@ -76,11 +77,17 @@ export default function App() {
   } else if (page === 'orders') {
     content = <OrderList title={`Orders · ${fleetName(user.fleetId)}`} load={() => api.ordersByFleet(user.fleetId)} deps={[user.fleetId]} onOpen={setOrder} />;
   } else if (page === 'fleet') {
-    content = <Fleet user={user} />;
+    content = <Fleet user={user} readOnly={user.supportMode === true} />;
   } else if (page === 'alerts') {
     content = <Alerts user={user} />;
   } else if (page === 'hospitals') {
-    content = <Hospitals user={user} />;
+    content = <Hospitals user={user} onSupport={async (fleet) => {
+      await api.openSupport(fleet.id);
+      const supportUser = { ...user, fleetId: fleet.id, supportMode: true };
+      setUser(supportUser);
+      try { localStorage.setItem('tl-user', JSON.stringify(supportUser)); } catch { /* ignore */ }
+      setPage('fleet');
+    }} />;
   } else if (page === 'reports') {
     content = <Reports />;
   }
@@ -127,6 +134,27 @@ export default function App() {
 
 function Login({ onPick }) {
   const groups = ['END_USER', 'SYSTEM_ADMIN', 'PLATFORM_ADMIN'];
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(null);
+  const submit = async (event) => {
+    event.preventDefault();
+    setError(null);
+    try { onPick(await api.login(email, password)); }
+    catch (err) { setError(err.status === 401 ? 'Invalid email or password' : err.message); }
+  };
+  return (
+    <div className="login"><div className="login-card">
+      <div className="brand big"><span className="brand-mark">*</span> TaheLaev</div>
+      <p className="muted">Sign in with your account.</p>
+      <form className="stack" onSubmit={submit}>
+        <label className="field"><span>Email</span><input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
+        <label className="field"><span>Password</span><input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+        <Alert>{error}</Alert>
+        <button className="btn btn-primary" type="submit">Log in</button>
+      </form>
+    </div></div>
+  );
   return (
     <div className="login">
       <div className="login-card">

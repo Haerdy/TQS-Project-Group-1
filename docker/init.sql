@@ -186,8 +186,8 @@ ON CONFLICT (id) DO NOTHING;
 -- B. Insert System Admins
 INSERT INTO users (id, name, email, password)
 VALUES 
-    ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'System Admin Aveiro', 'sysadmin@email.com', 'password'),
-    ('cccccccc-cccc-cccc-cccc-cccccccccccc', 'System Admin Coimbra', 'sysadmin2@email.com', 'password')
+    ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'System Admin Aveiro', 'admin@alfa.test', 'password'),
+    ('cccccccc-cccc-cccc-cccc-cccccccccccc', 'System Admin Coimbra', 'admin@beta.test', 'password')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO system_admins (id)
