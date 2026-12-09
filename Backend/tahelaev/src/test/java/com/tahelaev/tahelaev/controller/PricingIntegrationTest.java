@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -73,6 +74,7 @@ class PricingIntegrationTest {
     @Requirement("TG-14")
     void preview_baseDelivery_returnsItemizedPrice() throws Exception {
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(fleet.getId(), 2,
                                 item("Paracetamol 500 mg", 25, false), item("Ibuprofen 400 mg", 15, false))))
@@ -90,6 +92,7 @@ class PricingIntegrationTest {
     @Requirement("TG-14")
     void preview_refrigeratedDelivery_usesRefrigeratedRate() throws Exception {
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(fleet.getId(), 3, item("Insulin pen", 50, true))))
                 .andExpect(status().isOk())
@@ -108,11 +111,13 @@ class PricingIntegrationTest {
         String removed = item("Ibuprofen 400 mg", 10, false);
 
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(fleet.getId(), 2, kept, removed)))
                 .andExpect(jsonPath("$.total").value(49.15));
 
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(fleet.getId(), 2, kept)))
                 .andExpect(jsonPath("$.total").value(37.65));
@@ -122,6 +127,7 @@ class PricingIntegrationTest {
     @Requirement("TG-14")
     void preview_forUnknownHospital_returns404() throws Exception {
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(UUID.randomUUID(), 2, item("Medicine", 10, false))))
                 .andExpect(status().isNotFound())
@@ -132,6 +138,7 @@ class PricingIntegrationTest {
     @Requirement("TG-14")
     void preview_withEmptyCart_returns400() throws Exception {
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(fleet.getId(), 2)))
                 .andExpect(status().isBadRequest())
@@ -145,6 +152,7 @@ class PricingIntegrationTest {
                 .fleetName("Hospital Without Pricing " + UUID.randomUUID()).build());
 
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson(unpriced.getId(), 2, item("Medicine", 10, false))))
                 .andExpect(status().isBadRequest())

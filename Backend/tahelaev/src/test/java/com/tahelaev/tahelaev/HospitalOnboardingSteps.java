@@ -24,6 +24,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
@@ -80,6 +81,7 @@ public class HospitalOnboardingSteps {
                 "systemAdminName", "Hospital Admin",
                 "systemAdminPassword", "temporary-password"));
         lastResponse = mockMvc.perform(post("/api/platform/hospitals")
+                        .with(csrf())
                         .with(SecurityMockMvcRequestPostProcessors.user("platform")
                                 .roles(adminRole == null ? "PLATFORM_ADMIN" : adminRole))
                         .contentType(MediaType.APPLICATION_JSON)

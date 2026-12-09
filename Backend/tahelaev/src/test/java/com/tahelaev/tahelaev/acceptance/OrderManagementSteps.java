@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -120,6 +121,7 @@ public class OrderManagementSteps {
     @And("I confirm the order")
     public void iConfirmTheOrder() throws Exception {
         response = mockMvc.perform(post("/api/parcels")
+                .with(csrf())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(orderJson()));
     }
@@ -135,6 +137,7 @@ public class OrderManagementSteps {
     public void theCartShows(String message) throws Exception {
         assertThat(message).isEqualTo("Refrigerated transport required");
         mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"fleetId": "%s", "distanceKm": 2, "items": [%s]}

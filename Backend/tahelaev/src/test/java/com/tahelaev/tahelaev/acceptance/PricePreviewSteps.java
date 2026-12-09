@@ -25,6 +25,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -103,6 +104,7 @@ public class PricePreviewSteps {
     @When("I open the price preview")
     public void iOpenThePricePreview() throws Exception {
         preview = mockMvc.perform(post("/api/pricing/preview")
+                        .with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(previewJson()))
                 .andExpect(status().isOk());
