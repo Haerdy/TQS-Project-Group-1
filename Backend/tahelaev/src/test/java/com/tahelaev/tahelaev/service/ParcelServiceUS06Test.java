@@ -1,0 +1,194 @@
+package com.tahelaev.tahelaev.service;
+
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import com.tahelaev.tahelaev.domain.DeliveryCost;
+import com.tahelaev.tahelaev.domain.EndUser;
+import com.tahelaev.tahelaev.domain.Fleet;
+import com.tahelaev.tahelaev.domain.Parcel;
+import com.tahelaev.tahelaev.domain.Refrigerated;
+import com.tahelaev.tahelaev.domain.Robot;
+import com.tahelaev.tahelaev.domain.Standard;
+import com.tahelaev.tahelaev.dto.ItemCreateDto;
+import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
+import com.tahelaev.tahelaev.dto.ParcelDto;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
+import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
+import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.EndUserRepository;
+import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
+import com.tahelaev.tahelaev.repository.RobotRepository;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyFloat;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+@ExtendWith(MockitoExtension.class)
+class ParcelServiceUS06Test {
+
+    @Mock
+    private ParcelRepository parcelRepository;
+    @Mock
+    private EndUserRepository endUserRepository;
+    @Mock
+    private FleetRepository fleetRepository;
+    @Mock
+    private RobotRepository robotRepository;
+    @Mock
+    private PricingService pricingService;
+
+    @InjectMocks
+    private ParcelService parcelService;
+
+    private Fleet fleet;
+    private EndUser endUser;
+
+    @BeforeEach
+    void setUp() {
+        fleet = Fleet.builder().id(UUID.randomUUID()).fleetName("Hospital Alfa").build();
+        endUser = EndUser.builder().id(UUID.randomUUID()).name("Ana").fleet(fleet).build();
+        lenient().when(endUserRepository.findById(endUser.getId())).thenReturn(Optional.of(endUser));
+        lenient().when(fleetRepository.findById(fleet.getId())).thenReturn(Optional.of(fleet));
+        lenient().when(pricingService.computeDeliveryCost(any(), anyFloat(), anyList(), anyBoolean()))
+                .thenReturn(DeliveryCost.builder().totalAmount(49.15f).build());
+        lenient().when(parcelRepository.save(any(Parcel.class))).thenAnswer(call -> call.getArgument(0));
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_withSeveralMedicines_isSavedAsCreatedWithTotalWeightAndFrozenPrice() {
+        activeRobots(standard(10f));
+        ItemCreateDto paracetamol = item("Paracetamol 500 mg", 0.1f, false);
+        paracetamol.setQuantity(2);
+
+        ParcelDto order = parcelService.createParcel(request(paracetamol, item("Ibuprofen 400 mg", 0.1f, false)));
+
+        assertThat(order.getStatus()).isEqualTo(ParcelStatus.CREATED);
+        assertThat(order.getWeight()).isEqualTo(0.3f);
+        assertThat(order.isNeedsRefrigeration()).isFalse();
+        assertThat(order.getItems()).hasSize(2);
+        assertThat(order.getDeliveryCost().getTotalAmount()).isEqualTo(49.15f);
+        assertThat(order.getTrackingCode()).isNotBlank();
+        assertThat(order.getPickupCode()).hasSize(6);
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_withTempSensitiveItemAndNoRefrigeratedRobot_isRejected() {
+        activeRobots(standard(10f));
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Insulin pen", 0.1f, true))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessage("Refrigerated delivery is not available right now");
+        verify(parcelRepository, never()).save(any());
+    }
+
+    @ParameterizedTest(name = "{0} kg")
+    @ValueSource(floats = {10.1f, 0f})
+    @Requirement("TG-13")
+    void createParcel_whenWeightDoesNotFitAnyRobot_isRejected(float weight) {
+        lenient().when(robotRepository.findByFleetIdAndLifecycle(fleet.getId(), RobotLifecycle.ACTIVE))
+                .thenReturn(List.of(standard(10f)));
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Box", weight, false))))
+                .isInstanceOf(BusinessRuleViolationException.class)
+                .hasMessage(weight > 0
+                        ? "This order is too heavy for a single robot"
+                        : "Order weight must be greater than zero");
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_atMaximumWeightOnARefrigeratedRobot_isCreated() {
+        activeRobots(standard(20f), refrigerated(10f));
+
+        ParcelDto order = parcelService.createParcel(request(item("Insulin pen", 10.0f, true)));
+
+        assertThat(order.getWeight()).isEqualTo(10.0f);
+        assertThat(order.isNeedsRefrigeration()).isTrue();
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_forAnotherHospital_returnsNotFound() {
+        Fleet otherFleet = Fleet.builder().id(UUID.randomUUID()).fleetName("Hospital Beta").build();
+        when(fleetRepository.findById(otherFleet.getId())).thenReturn(Optional.of(otherFleet));
+        ParcelCreateRequestDto request = request(item("Paracetamol 500 mg", 0.1f, false));
+        request.setFleetId(otherFleet.getId());
+
+        assertThatThrownBy(() -> parcelService.createParcel(request))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Hospital not found");
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void getParcelById_whenOrderDoesNotExist_returnsNotFound() {
+        when(parcelRepository.findById(404L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> parcelService.getParcelById(404L))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Order not found");
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void orderLists_showTheUrgentTagToTheEndUserAndTheSystemAdmin() {
+        Parcel urgent = Parcel.builder().id(1L).isUrgent(true).fleet(fleet).endUser(endUser).build();
+        when(parcelRepository.findByEndUserIdOrderByCreatedAtDesc(endUser.getId())).thenReturn(List.of(urgent));
+        when(parcelRepository.findByFleetIdOrderByCreatedAtDesc(fleet.getId())).thenReturn(List.of(urgent));
+
+        assertThat(parcelService.getParcelsByEndUser(endUser.getId())).singleElement()
+                .satisfies(order -> assertThat(order.isUrgent()).isTrue());
+        assertThat(parcelService.getParcelsByFleet(fleet.getId())).singleElement()
+                .satisfies(order -> assertThat(order.isUrgent()).isTrue());
+    }
+
+    private void activeRobots(Robot... robots) {
+        when(robotRepository.findByFleetIdAndLifecycle(fleet.getId(), RobotLifecycle.ACTIVE))
+                .thenReturn(List.of(robots));
+    }
+
+    private ParcelCreateRequestDto request(ItemCreateDto... items) {
+        return ParcelCreateRequestDto.builder()
+                .endUserId(endUser.getId())
+                .fleetId(fleet.getId())
+                .pickupAddress("Main Pharmacy")
+                .deliveryAddress("Rua das Flores 10, Aveiro")
+                .distanceKm(2f)
+                .items(List.of(items))
+                .build();
+    }
+
+    private static ItemCreateDto item(String name, float weight, boolean tempSensitive) {
+        return ItemCreateDto.builder().name(name).value(3.50f).weight(weight).isTempSensitive(tempSensitive).build();
+    }
+
+    private static Robot standard(float maxWeight) {
+        return Standard.builder().name("R-S").maxWeight(maxWeight).lifecycle(RobotLifecycle.ACTIVE).build();
+    }
+
+    private static Robot refrigerated(float maxWeight) {
+        return Refrigerated.builder().name("R-F").maxWeight(maxWeight).lifecycle(RobotLifecycle.ACTIVE).build();
+    }
+}
