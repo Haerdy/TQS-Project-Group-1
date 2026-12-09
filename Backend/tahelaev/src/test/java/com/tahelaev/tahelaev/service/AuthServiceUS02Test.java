@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Fleet;
+import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.PlatformManager;
 import com.tahelaev.tahelaev.domain.SystemAdmin;
 import com.tahelaev.tahelaev.exception.AuthenticationException;
@@ -117,5 +118,86 @@ class AuthServiceUS02Test {
         authService.logout(session);
 
         verify(session).invalidate();
+    }
+
+    @Test
+    void loginSupportsPlatformAdminWithoutHospitalAndEndUserWithHospital() {
+        var platformAdmin = PlatformManager.builder().id(UUID.randomUUID()).name("Platform Admin")
+                .email("platform@test").password("password").build();
+        when(userRepository.findByEmail("platform@test")).thenReturn(Optional.of(platformAdmin));
+
+        var platformResult = authService.login("platform@test", "password", session);
+
+        assertThat(platformResult.getRole()).isEqualTo("PLATFORM_ADMIN");
+        assertThat(platformResult.getFleetId()).isNull();
+
+        var endUser = EndUser.builder().id(UUID.randomUUID()).name("Alfa User")
+                .email("user@alfa.test").password("password").address("Alfa Street")
+                .fleet(alfa).build();
+        when(userRepository.findByEmail("user@alfa.test")).thenReturn(Optional.of(endUser));
+
+        var endUserResult = authService.login("user@alfa.test", "password", session);
+
+        assertThat(endUserResult.getRole()).isEqualTo("END_USER");
+        assertThat(endUserResult.getFleetId()).isEqualTo(ALFA_ID);
+        assertThat(endUserResult.getAddress()).isEqualTo("Alfa Street");
+    }
+
+    @Test
+    void authenticationAndRoleChecksRejectMissingOrDisallowedSessions() {
+        when(session.getAttribute(AuthService.USER_ID)).thenReturn(null);
+
+        assertThatThrownBy(() -> authService.requireUser(session))
+                .isInstanceOf(ForbiddenOperationException.class)
+                .hasMessage("Authentication required");
+
+        when(session.getAttribute(AuthService.USER_ID)).thenReturn(UUID.randomUUID());
+        when(session.getAttribute(AuthService.ROLE)).thenReturn("END_USER");
+
+        assertThatThrownBy(() -> authService.requireRole(session, "SYSTEM_ADMIN"))
+                .isInstanceOf(ForbiddenOperationException.class)
+                .hasMessage("Access denied");
+    }
+
+    @Test
+    void endUserReadAccessIsLimitedToOwnHospital() {
+        when(session.getAttribute(AuthService.USER_ID)).thenReturn(UUID.randomUUID());
+        when(session.getAttribute(AuthService.ROLE)).thenReturn("END_USER");
+        when(session.getAttribute(AuthService.FLEET_ID)).thenReturn(ALFA_ID);
+
+        assertThat(authService.permittedReadFleet(ALFA_ID, session)).isEqualTo(ALFA_ID);
+        assertThatThrownBy(() -> authService.permittedReadFleet(BETA_ID, session))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Order not found");
+    }
+
+    @Test
+    void supportModeRejectsUnknownHospital() {
+        when(session.getAttribute(AuthService.USER_ID)).thenReturn(UUID.randomUUID());
+        when(session.getAttribute(AuthService.ROLE)).thenReturn("PLATFORM_ADMIN");
+        when(fleetRepository.findById(BETA_ID)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> authService.openSupportMode(BETA_ID, session))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Hospital not found");
+    }
+
+    @Test
+    void robotAuthorizationRejectsUnknownRobotAndAllowsOwnedRobot() {
+        when(session.getAttribute(AuthService.USER_ID)).thenReturn(alfaAdmin.getId());
+        when(session.getAttribute(AuthService.ROLE)).thenReturn("SYSTEM_ADMIN");
+        when(session.getAttribute(AuthService.FLEET_ID)).thenReturn(ALFA_ID);
+        UUID robotId = UUID.randomUUID();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> authService.requireSystemAdminForRobot(robotId, session))
+                .isInstanceOf(ResourceNotFoundException.class)
+                .hasMessage("Robot not found");
+
+        var robot = com.tahelaev.tahelaev.domain.Standard.builder()
+                .id(robotId).name("R-01").fleet(alfa).build();
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+
+        authService.requireSystemAdminForRobot(robotId, session);
     }
 }
