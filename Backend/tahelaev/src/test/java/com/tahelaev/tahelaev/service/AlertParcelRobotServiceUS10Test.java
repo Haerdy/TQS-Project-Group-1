@@ -55,7 +55,9 @@ class AlertParcelRobotServiceUS10Test {
     @InjectMocks
     private AlertService alertService;
 
-    private final ParcelService parcelService = new ParcelService();
+    @InjectMocks
+    private ParcelService parcelService;
+
     private final RobotService robotService = new RobotService();
 
     @Test
