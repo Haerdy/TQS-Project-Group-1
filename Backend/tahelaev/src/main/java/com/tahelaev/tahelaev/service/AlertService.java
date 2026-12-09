@@ -3,12 +3,14 @@ package com.tahelaev.tahelaev.service;
 import com.tahelaev.tahelaev.domain.Alert;
 import com.tahelaev.tahelaev.dto.AlertDto;
 import com.tahelaev.tahelaev.enums.AlertType;
-import org.springframework.stereotype.Service;
+
 
 import java.util.List;
 import java.util.UUID;
 
-@Service
+import org.springframework.stereotype.Service;
+
+@Service 
 public class AlertService {
 
     public Alert createAlert(UUID fleetId, UUID robotId, AlertType type, String message, float value) {

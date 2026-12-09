@@ -5,7 +5,9 @@ import org.springframework.stereotype.Service;
 
 import java.util.UUID;
 
-@Service
+import org.springframework.stereotype.Service;
+
+@Service 
 public class DispatchService {
 
     public boolean dispatchOrder(Parcel parcel) {

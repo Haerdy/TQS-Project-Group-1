@@ -138,6 +138,7 @@ CREATE TABLE IF NOT EXISTS items (
     value REAL NOT NULL,
     iva REAL NOT NULL,
     weight REAL NOT NULL,
+    quantity INTEGER NOT NULL DEFAULT 1,
     is_temp_sensitive BOOLEAN NOT NULL DEFAULT FALSE,
     temp REAL,
     parcel_id BIGINT REFERENCES parcels(id) ON DELETE SET NULL

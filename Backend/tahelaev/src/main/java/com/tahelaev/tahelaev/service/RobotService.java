@@ -12,7 +12,9 @@ import org.springframework.stereotype.Service;
 import java.util.List;
 import java.util.UUID;
 
-@Service
+import org.springframework.stereotype.Service;
+
+@Service 
 public class RobotService {
 
     public RobotDto registerRobot(RobotCreateRequestDto request) {
