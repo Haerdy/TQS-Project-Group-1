@@ -37,6 +37,7 @@ public class DispatchService {
     private final RobotRepository robotRepository;
     private final ParcelRepository parcelRepository;
     private final AlertRepository alertRepository;
+    private final ParcelService parcelService;
 
     /**
      * Attempts to automatically match and assign a created order to the best eligible robot (US09, BR1-BR4).
@@ -119,7 +120,7 @@ public class DispatchService {
         }
 
         Robot selected = bestRobot.get();
-        parcel.setStatus(ParcelStatus.ASSIGNED);
+        parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
         parcel.setRobot(selected);
         selected.setStatus(RobotStatus.EN_ROUTE);
         selected.setCurrentParcel(parcel);

@@ -23,14 +23,13 @@ import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
-
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -102,6 +101,14 @@ public class ParcelService {
 
     public ParcelDto updateStatus(Long parcelId, ParcelStatusUpdateDto request) {
         throw new UnsupportedOperationException("Not implemented yet");
+    }
+
+    /**
+     * Centralized status transition hook so order status history and live updates stay consistent.
+     */
+    public Parcel changeStatus(Parcel parcel, ParcelStatus newStatus) {
+        parcel.setStatus(newStatus);
+        return parcel;
     }
 
     @Transactional(readOnly = true)
