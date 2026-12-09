@@ -8,6 +8,8 @@ import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
+import com.tahelaev.tahelaev.domain.SystemAdmin;
+import com.tahelaev.tahelaev.domain.User;
 import com.tahelaev.tahelaev.dto.DeliveryCostDto;
 import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.ItemDto;
@@ -18,18 +20,25 @@ import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
+import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
+import com.tahelaev.tahelaev.exception.InvalidStateException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.EndUserRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import org.springframework.context.ApplicationEventPublisher;
@@ -46,6 +55,18 @@ public class ParcelService {
     static final String END_USER_NOT_FOUND = "End user not found";
     static final String HOSPITAL_NOT_FOUND = "Hospital not found";
     static final String ORDER_NOT_FOUND = "Order not found";
+    static final String ROLE_CANNOT_VIEW_ORDERS = "Only End Users and System Admins can view orders";
+    static final String ALREADY_PICKED_UP = "Already picked up \u2014 contact the hospital";
+    static final String ALREADY_DELIVERED = "Order already delivered";
+    static final String CANNOT_CANCEL = "This order can no longer be cancelled";
+    static final String USE_CANCEL = "Use the cancel action to cancel an order";
+
+    /** Status changes made by dispatch, robots and admins; cancelling has its own rules (BR5). */
+    private static final Map<ParcelStatus, Set<ParcelStatus>> ALLOWED_TRANSITIONS = Map.of(
+            ParcelStatus.CREATED, EnumSet.of(ParcelStatus.ASSIGNED),
+            ParcelStatus.ASSIGNED, EnumSet.of(ParcelStatus.IN_TRANSIT, ParcelStatus.CREATED, ParcelStatus.FAILED),
+            ParcelStatus.IN_TRANSIT, EnumSet.of(ParcelStatus.DELIVERED, ParcelStatus.FAILED),
+            ParcelStatus.FAILED, EnumSet.of(ParcelStatus.RETURNED));
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -53,6 +74,7 @@ public class ParcelService {
     private final EndUserRepository endUserRepository;
     private final FleetRepository fleetRepository;
     private final RobotRepository robotRepository;
+    private final UserRepository userRepository;
     private final PricingService pricingService;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -116,12 +138,41 @@ public class ParcelService {
         eventPublisher.publishEvent(new ParcelStatusChangedEvent(parcel.getId(), newStatus, changedAt));
     }
 
-    public ParcelDto cancelParcel(Long parcelId) {
-        throw new UnsupportedOperationException("Not implemented yet");
+    /**
+     * BR5: an order can be cancelled only before pickup. Cancelling an assigned order frees its robot.
+     */
+    @Transactional
+    public ParcelDto cancelParcel(Long parcelId, UUID callerId) {
+        Parcel parcel = findVisibleParcel(parcelId, callerId);
+        switch (parcel.getStatus()) {
+            case CREATED -> {
+                // Nothing reserved yet.
+            }
+            case ASSIGNED -> releaseRobot(parcel);
+            case IN_TRANSIT -> throw new InvalidStateException(ALREADY_PICKED_UP);
+            case DELIVERED -> throw new InvalidStateException(ALREADY_DELIVERED);
+            default -> throw new InvalidStateException(CANNOT_CANCEL);
+        }
+        changeStatus(parcel, ParcelStatus.CANCELLED);
+        // TODO(TG-16): once dispatch exists, a freed robot should pick up the next waiting order.
+        return toDto(parcelRepository.save(parcel));
     }
 
+    /** Status updates from dispatch, robots and admins; only the steps in ALLOWED_TRANSITIONS are accepted. */
+    @Transactional
     public ParcelDto updateStatus(Long parcelId, ParcelStatusUpdateDto request) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        Parcel parcel = parcelRepository.findById(parcelId)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
+        ParcelStatus target = request.getStatus();
+        if (target == ParcelStatus.CANCELLED) {
+            throw new InvalidStateException(USE_CANCEL);
+        }
+        if (!ALLOWED_TRANSITIONS.getOrDefault(parcel.getStatus(), Set.of()).contains(target)) {
+            throw new InvalidStateException(
+                    "An order cannot go from " + parcel.getStatus() + " to " + target);
+        }
+        changeStatus(parcel, target);
+        return toDto(parcelRepository.save(parcel));
     }
 
     @Transactional(readOnly = true)
@@ -129,6 +180,36 @@ public class ParcelService {
         return parcelRepository.findById(parcelId)
                 .map(this::toDto)
                 .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
+    }
+
+    /** Order page (US08): only the End User who placed it, or a System Admin of its hospital, may see it. */
+    @Transactional(readOnly = true)
+    public ParcelDto getParcelForUser(Long parcelId, UUID callerId) {
+        return toDto(findVisibleParcel(parcelId, callerId));
+    }
+
+    /**
+     * BR10: someone else's order, or another hospital's, answers 404 so its existence is not revealed;
+     * a role that never sees orders answers 403.
+     */
+    Parcel findVisibleParcel(Long parcelId, UUID callerId) {
+        Parcel parcel = parcelRepository.findById(parcelId)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
+        User caller = userRepository.findById(callerId)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
+        boolean visible;
+        if (caller instanceof EndUser) {
+            visible = parcel.getEndUser() != null && parcel.getEndUser().getId().equals(caller.getId());
+        } else if (caller instanceof SystemAdmin admin) {
+            visible = admin.getFleet() != null && parcel.getFleet() != null
+                    && admin.getFleet().getId().equals(parcel.getFleet().getId());
+        } else {
+            throw new ForbiddenOperationException(ROLE_CANNOT_VIEW_ORDERS);
+        }
+        if (!visible) {
+            throw new ResourceNotFoundException(ORDER_NOT_FOUND);
+        }
+        return parcel;
     }
 
     @Transactional(readOnly = true)
@@ -174,6 +255,18 @@ public class ParcelService {
                         .map(change -> new ParcelStatusChangeDto(change.getStatus(), change.getChangedAt()))
                         .toList())
                 .build();
+    }
+
+    private void releaseRobot(Parcel parcel) {
+        Robot robot = parcel.getRobot();
+        if (robot == null) {
+            return;
+        }
+        robot.setCurrentParcel(null);
+        robot.setCurWeight(0f);
+        robot.setStatus(RobotStatus.IDLE);
+        robotRepository.save(robot);
+        parcel.setRobot(null);
     }
 
     private static void recordStatus(Parcel parcel, ParcelStatus status, LocalDateTime changedAt) {
