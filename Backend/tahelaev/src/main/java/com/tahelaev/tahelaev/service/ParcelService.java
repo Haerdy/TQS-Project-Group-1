@@ -8,6 +8,7 @@ import com.tahelaev.tahelaev.dto.ItemDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -26,6 +27,14 @@ public class ParcelService {
 
     public ParcelDto updateStatus(Long parcelId, ParcelStatusUpdateDto request) {
         throw new UnsupportedOperationException("Not implemented yet");
+    }
+
+    /**
+     * Centralized status transition hook so order status history and live updates stay consistent.
+     */
+    public Parcel changeStatus(Parcel parcel, ParcelStatus newStatus) {
+        parcel.setStatus(newStatus);
+        return parcel;
     }
 
     public ParcelDto getParcelById(Long parcelId) {

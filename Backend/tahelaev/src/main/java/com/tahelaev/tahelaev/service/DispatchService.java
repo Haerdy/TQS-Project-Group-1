@@ -72,7 +72,7 @@ public class DispatchService {
         }
 
         parcel.setRobot(null);
-        parcel.setStatus(ParcelStatus.CREATED);
+        parcelService.changeStatus(parcel, ParcelStatus.CREATED);
         parcelRepository.save(parcel);
         alertService.createAlert(
                 fleetId,
@@ -125,13 +125,13 @@ public class DispatchService {
         if (currentParcel.getStatus() == ParcelStatus.ASSIGNED) {
             // Requeue preserving original isUrgent and createdAt (BR12 / US10 Scenario 1)
             currentParcel.setRobot(null);
-            currentParcel.setStatus(ParcelStatus.CREATED);
+            parcelService.changeStatus(currentParcel, ParcelStatus.CREATED);
             robotRepository.save(robot);
             parcelRepository.save(currentParcel);
             dispatchOrder(currentParcel);
         } else if (currentParcel.getStatus() == ParcelStatus.IN_TRANSIT) {
             String resolvedReason = (reason != null && !reason.isBlank()) ? reason : DEFAULT_MALFUNCTION_REASON;
-            currentParcel.setStatus(ParcelStatus.FAILED);
+            parcelService.changeStatus(currentParcel, ParcelStatus.FAILED);
             currentParcel.setFailureReason(resolvedReason);
             robotRepository.save(robot);
             parcelRepository.save(currentParcel);
@@ -275,7 +275,7 @@ public class DispatchService {
         robot.setStatus(RobotStatus.EN_ROUTE);
 
         parcel.setRobot(robot);
-        parcel.setStatus(ParcelStatus.ASSIGNED);
+        parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
 
         robotRepository.save(robot);
         parcelRepository.save(parcel);
