@@ -24,7 +24,7 @@ Feature: Hospital onboarding
     When System Admin "admin@beta.test" logs in with password "temporary-password"
     Then their fleet list and order list are empty
 
-  @US01
+  @US01 @BR10
   Scenario: Only a Platform Admin can onboard hospitals
     Given I am logged in as a System Admin
     When I request the hospital onboarding page
