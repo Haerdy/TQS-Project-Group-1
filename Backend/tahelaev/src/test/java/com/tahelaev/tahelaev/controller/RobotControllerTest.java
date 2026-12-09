@@ -3,8 +3,10 @@ package com.tahelaev.tahelaev.controller;
 import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.exception.BadRequestException;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
+import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.GlobalExceptionHandler;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.service.RobotService;
@@ -21,6 +23,7 @@ import java.util.UUID;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
@@ -164,5 +167,99 @@ class RobotControllerTest {
         mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/resume", fleetId, robotId))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.message").value("Robot not found"));
+    }
+
+    @Test
+    void registerRobot_validRequest_returns201() throws Exception {
+        UUID fleetId = UUID.randomUUID();
+        UUID robotId = UUID.randomUUID();
+        RobotDto created = RobotDto.builder()
+                .id(robotId).name("R-01").model("MedBot M2").robotType("REFRIGERATED")
+                .lifecycle(RobotLifecycle.REGISTERED).status(RobotStatus.OFFLINE).battery(100.0f)
+                .build();
+
+        when(robotService.registerRobot(any())).thenReturn(created);
+
+        mockMvc.perform(post("/api/robots")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "name": "R-01",
+                                  "model": "MedBot M2",
+                                  "fleetId": "%s",
+                                  "robotType": "REFRIGERATED",
+                                  "maxWeight": 10.0
+                                }
+                                """.formatted(fleetId)))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value(robotId.toString()))
+                .andExpect(jsonPath("$.name").value("R-01"));
+    }
+
+    @Test
+    void robotCrudLifecycleTelemetryPauseResume_happyPaths_returnExpectedStatuses() throws Exception {
+        UUID fleetId = UUID.randomUUID();
+        UUID robotId = UUID.randomUUID();
+        RobotDto dto = RobotDto.builder()
+                .id(robotId).name("R-01").status(RobotStatus.IDLE).lifecycle(RobotLifecycle.ACTIVE).build();
+
+        when(robotService.getRobotById(robotId, fleetId)).thenReturn(dto);
+        when(robotService.updateRobot(eq(robotId), eq(fleetId), any())).thenReturn(dto);
+        when(robotService.updateLifecycle(eq(robotId), eq(fleetId), any())).thenReturn(dto);
+        doNothing().when(robotService).deleteRobot(robotId, fleetId);
+        when(robotService.updateTelemetry(eq(robotId), any())).thenReturn(dto);
+        when(robotService.pauseRobot(robotId, fleetId)).thenReturn(dto);
+        when(robotService.resumeRobot(robotId, fleetId)).thenReturn(dto);
+
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}", fleetId, robotId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("R-01"));
+
+        mockMvc.perform(put("/api/robots/fleet/{fleetId}/{robotId}", fleetId, robotId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\": \"R-01\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(patch("/api/robots/fleet/{fleetId}/{robotId}/lifecycle", fleetId, robotId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"lifecycle\": \"ACTIVE\"}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(delete("/api/robots/fleet/{fleetId}/{robotId}", fleetId, robotId))
+                .andExpect(status().isNoContent());
+
+        mockMvc.perform(post("/api/robots/{id}/telemetry", robotId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"battery\": 85.0}"))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/pause", fleetId, robotId))
+                .andExpect(status().isOk());
+
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/resume", fleetId, robotId))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void globalExceptionHandler_handlesBadRequestForbiddenAndIllegalState() throws Exception {
+        UUID fleetId = UUID.randomUUID();
+        UUID robotId = UUID.randomUUID();
+
+        when(robotService.getRobotById(robotId, fleetId))
+                .thenThrow(new BadRequestException("Invalid input"))
+                .thenThrow(new ForbiddenOperationException("Forbidden action"))
+                .thenThrow(new IllegalStateException("Invalid state"));
+
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}", fleetId, robotId))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid input"));
+
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}", fleetId, robotId))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value("Forbidden action"));
+
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}", fleetId, robotId))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message").value("Invalid state"));
     }
 }

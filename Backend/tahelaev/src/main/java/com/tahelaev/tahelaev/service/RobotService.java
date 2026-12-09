@@ -1,7 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Fleet;
-
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
@@ -12,11 +11,11 @@ import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
+import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
-import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
@@ -36,6 +35,19 @@ public class RobotService {
     private static final String TYPE_STANDARD = "STANDARD";
     private static final String TYPE_BASE = "BASE";
     private static final String ROBOT_NOT_FOUND = "Robot not found";
+    private static final String NAME_REQUIRED_MSG = "Robot name is required";
+    private static final String DUPLICATE_NAME_PREFIX = "Robot name already exists in this hospital: ";
+    private static final String INVALID_PAYLOAD_MSG = "Payload capacity must be greater than 0";
+    private static final String INVALID_SPEED_MSG = "Max speed must be greater than 0";
+    private static final String INVALID_CARGO_MSG = "Cargo space must be greater than 0";
+
+    private static final float DEFAULT_MAX_SPEED_KM = 20.0f;
+    private static final double DEFAULT_CARGO_SPACE_LITERS = 50.0;
+    private static final float LOW_BATTERY_THRESHOLD = 20.0f;
+    private static final float FULL_BATTERY = 100.0f;
+    private static final float SAFE_MIN_TEMP_C = 2.0f;
+    private static final float SAFE_MAX_TEMP_C = 8.0f;
+    private static final float DEFAULT_TARGET_TEMP_C = 4.0f;
 
     private final RobotRepository robotRepository;
     private final FleetRepository fleetRepository;
@@ -43,78 +55,17 @@ public class RobotService {
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {
-        if (request.getName() == null || request.getName().isBlank()) {
-            throw new BusinessRuleViolationException("Robot name is required");
-        }
-        String trimmedName = request.getName().trim();
-
-        if (request.getMaxWeight() == null || request.getMaxWeight() <= 0) {
-            throw new BusinessRuleViolationException("Payload capacity must be greater than 0");
-        }
-
-        if (request.getFleetId() == null) {
-            throw new BusinessRuleViolationException("Fleet ID is required");
-        }
-
-        if (request.getMaxSpeedKm() != null && request.getMaxSpeedKm() <= 0) {
-            throw new BusinessRuleViolationException("Max speed must be greater than 0");
-        }
-
-        if (request.getCargoSpaceLiters() != null && request.getCargoSpaceLiters() <= 0) {
-            throw new BusinessRuleViolationException("Cargo space must be greater than 0");
-        }
+        String trimmedName = validateCreateRequest(request);
 
         Fleet fleet = fleetRepository.findById(request.getFleetId())
                 .orElseThrow(() -> new ResourceNotFoundException("Fleet not found with id: " + request.getFleetId()));
 
         if (robotRepository.existsByFleetIdAndNameIgnoreCase(fleet.getId(), trimmedName)) {
-            throw new BusinessRuleViolationException("Robot name already exists in this hospital: " + trimmedName);
+            throw new BusinessRuleViolationException(DUPLICATE_NAME_PREFIX + trimmedName);
         }
 
         String normalizedType = normalizeRobotType(request.getRobotType());
-        String trimmedModel = normalizeOptionalText(request.getModel());
-        float maxSpeed = request.getMaxSpeedKm() != null ? request.getMaxSpeedKm() : 20.0f;
-        double cargoSpace = request.getCargoSpaceLiters() != null ? request.getCargoSpaceLiters() : 50.0;
-
-        Robot robot;
-        if (TYPE_REFRIGERATED.equals(normalizedType)) {
-            float minTemp = request.getMinTempC() != null ? request.getMinTempC() : 2.0f;
-            float maxTemp = request.getMaxTempC() != null ? request.getMaxTempC() : 8.0f;
-            float targetTemp = request.getTargetTempC() != null ? request.getTargetTempC() : 4.0f;
-            validateTemperatureBounds(minTemp, maxTemp, targetTemp);
-
-            robot = Refrigerated.builder()
-                    .name(trimmedName)
-                    .model(trimmedModel)
-                    .fleet(fleet)
-                    .status(RobotStatus.OFFLINE)
-                    .lifecycle(RobotLifecycle.REGISTERED)
-                    .battery(100.0f)
-                    .mileageKm(0.0f)
-                    .maxSpeedKm(maxSpeed)
-                    .maxWeight(request.getMaxWeight())
-                    .curWeight(0.0f)
-                    .cargoSpaceLiters(cargoSpace)
-                    .minTempC(minTemp)
-                    .maxTempC(maxTemp)
-                    .targetTempC(targetTemp)
-                    .currentTempC(targetTemp)
-                    .build();
-        } else {
-            robot = Standard.builder()
-                    .name(trimmedName)
-                    .model(trimmedModel)
-                    .fleet(fleet)
-                    .status(RobotStatus.OFFLINE)
-                    .lifecycle(RobotLifecycle.REGISTERED)
-                    .battery(100.0f)
-                    .mileageKm(0.0f)
-                    .maxSpeedKm(maxSpeed)
-                    .maxWeight(request.getMaxWeight())
-                    .curWeight(0.0f)
-                    .cargoSpaceLiters(cargoSpace)
-                    .build();
-        }
+        Robot robot = buildRobot(request, fleet, trimmedName, normalizedType);
 
         robot = robotRepository.save(robot);
         updateFleetRobotCounts(fleet);
@@ -132,59 +83,14 @@ public class RobotService {
             throw new BusinessRuleViolationException("Operational status cannot be edited manually");
         }
 
-        if (request.getName() != null) {
-            if (request.getName().isBlank()) {
-                throw new BusinessRuleViolationException("Robot name is required");
-            }
-            String trimmedName = request.getName().trim();
-            if (robotRepository.existsByFleetIdAndNameIgnoreCaseAndIdNot(fleetId, trimmedName, robotId)) {
-                throw new BusinessRuleViolationException("Robot name already exists in this hospital: " + trimmedName);
-            }
-            robot.setName(trimmedName);
-        }
-
+        applyNameUpdate(robot, robotId, fleetId, request.getName());
         if (request.getModel() != null) {
             robot.setModel(normalizeOptionalText(request.getModel()));
         }
-
-        if (request.getMaxWeight() != null) {
-            if (request.getMaxWeight() <= 0) {
-                throw new BusinessRuleViolationException("Payload capacity must be greater than 0");
-            }
-            robot.setMaxWeight(request.getMaxWeight());
-        }
-
-        if (request.getMaxSpeedKm() != null) {
-            if (request.getMaxSpeedKm() <= 0) {
-                throw new BusinessRuleViolationException("Max speed must be greater than 0");
-            }
-            robot.setMaxSpeedKm(request.getMaxSpeedKm());
-        }
-
-        if (request.getCargoSpaceLiters() != null) {
-            if (request.getCargoSpaceLiters() <= 0) {
-                throw new BusinessRuleViolationException("Cargo space must be greater than 0");
-            }
-            robot.setCargoSpaceLiters(request.getCargoSpaceLiters());
-        }
+        applyNumericUpdates(robot, request);
 
         if (robot instanceof Refrigerated refrigerated) {
-            Float minTemp = request.getMinTempC() != null ? request.getMinTempC() : refrigerated.getMinTempC();
-            Float maxTemp = request.getMaxTempC() != null ? request.getMaxTempC() : refrigerated.getMaxTempC();
-            Float targetTemp = request.getTargetTempC() != null ? request.getTargetTempC() : refrigerated.getTargetTempC();
-
-            if (minTemp != null && maxTemp != null) {
-                validateTemperatureBounds(minTemp, maxTemp, targetTemp);
-            }
-            if (request.getMinTempC() != null) {
-                refrigerated.setMinTempC(request.getMinTempC());
-            }
-            if (request.getMaxTempC() != null) {
-                refrigerated.setMaxTempC(request.getMaxTempC());
-            }
-            if (request.getTargetTempC() != null) {
-                refrigerated.setTargetTempC(request.getTargetTempC());
-            }
+            applyTemperatureUpdates(refrigerated, request);
         }
 
         robot = robotRepository.save(robot);
@@ -204,30 +110,17 @@ public class RobotService {
         }
 
         // BR6: Check if allowed transition
-        boolean isAllowed = switch (current) {
-            case REGISTERED -> next == RobotLifecycle.ACTIVE || next == RobotLifecycle.RETIRED;
-            case ACTIVE -> next == RobotLifecycle.OUT_OF_SERVICE || next == RobotLifecycle.RETIRED;
-            case OUT_OF_SERVICE -> next == RobotLifecycle.ACTIVE || next == RobotLifecycle.RETIRED;
-            case RETIRED -> false; // Retired is final
-        };
-
-        if (!isAllowed) {
+        if (!isLifecycleTransitionAllowed(current, next)) {
             throw new ConflictException("Transition not allowed");
         }
 
         // BR6: No change to OUT_OF_SERVICE or RETIRED during an active delivery
-        if ((next == RobotLifecycle.OUT_OF_SERVICE || next == RobotLifecycle.RETIRED) && robot.getCurrentParcel() != null) {
+        if (isDisablingLifecycle(next) && robot.getCurrentParcel() != null) {
             throw new ConflictException("Robot has an active delivery");
         }
 
         robot.setLifecycle(next);
-
-        // When activated, set to IDLE
-        if (next == RobotLifecycle.ACTIVE && robot.getStatus() == RobotStatus.OFFLINE) {
-            robot.setStatus(RobotStatus.IDLE);
-        } else if (next == RobotLifecycle.OUT_OF_SERVICE || next == RobotLifecycle.RETIRED) {
-            robot.setStatus(RobotStatus.OFFLINE);
-        }
+        applyLifecycleStatus(robot, next);
 
         robot = robotRepository.save(robot);
         updateFleetRobotCounts(robot.getFleet());
@@ -266,50 +159,15 @@ public class RobotService {
         if (telemetry.getLocation() != null) {
             robot.setLocation(new Location(telemetry.getLocation().getLatitude(), telemetry.getLocation().getLongitude()));
         }
-
         if (telemetry.getMileageDeltaKm() != null && telemetry.getMileageDeltaKm() > 0) {
             robot.setMileageKm(robot.getMileageKm() + telemetry.getMileageDeltaKm());
         }
-
         if (telemetry.getStatus() != null) {
             robot.setStatus(telemetry.getStatus());
         }
 
-        if (telemetry.getBattery() != null) {
-            robot.setBattery(telemetry.getBattery());
-
-            // BR8: Low battery alert threshold 20%
-            if (robot.getBattery() < 20.0f) {
-                alertService.createAlert(
-                        robot.getFleet().getId(),
-                        robot.getId(),
-                        AlertType.LOW_BATTERY,
-                        String.format("Low battery: %s (%.0f %%)", robot.getName(), robot.getBattery()),
-                        robot.getBattery()
-                );
-
-                if (robot.getStatus() == RobotStatus.IDLE) {
-                    robot.setStatus(RobotStatus.CHARGING);
-                }
-            } else if (robot.getBattery() >= 100.0f && robot.getStatus() == RobotStatus.CHARGING) {
-                robot.setStatus(RobotStatus.IDLE);
-            }
-        }
-
-        if (robot instanceof Refrigerated refrigerated && telemetry.getCurrentTempC() != null) {
-            refrigerated.setCurrentTempC(telemetry.getCurrentTempC());
-
-            // BR9: Refrigerated safe range 2.0 to 8.0 °C
-            if (refrigerated.getCurrentTempC() < 2.0f || refrigerated.getCurrentTempC() > 8.0f) {
-                alertService.createAlert(
-                        robot.getFleet().getId(),
-                        robot.getId(),
-                        AlertType.TEMP_OUT_OF_RANGE,
-                        String.format("Temperature out of range: %s (%.1f °C)", robot.getName(), refrigerated.getCurrentTempC()),
-                        refrigerated.getCurrentTempC()
-                );
-            }
-        }
+        applyBatteryTelemetry(robot, telemetry.getBattery());
+        applyTemperatureTelemetry(robot, telemetry.getCurrentTempC());
 
         return toDto(robotRepository.save(robot));
     }
@@ -342,7 +200,7 @@ public class RobotService {
 
     public List<RobotDto> getFleetRobots(UUID fleetId, String type, RobotStatus status, RobotLifecycle lifecycle, String search) {
         List<Robot> list = robotRepository.findByFleetId(fleetId);
-        String normalizedSearch = search != null && !search.isBlank() ? search.trim().toLowerCase(Locale.ROOT) : null;
+        String normalizedSearch = normalizeSearch(search);
 
         return list.stream()
                 .filter(r -> matchesType(r, type))
@@ -357,6 +215,181 @@ public class RobotService {
         Robot robot = robotRepository.findByIdAndFleetId(robotId, fleetId)
                 .orElseThrow(() -> new ResourceNotFoundException(ROBOT_NOT_FOUND));
         return toDto(robot);
+    }
+
+    private String validateCreateRequest(RobotCreateRequestDto request) {
+        if (request.getName() == null || request.getName().isBlank()) {
+            throw new BusinessRuleViolationException(NAME_REQUIRED_MSG);
+        }
+        if (request.getMaxWeight() == null || request.getMaxWeight() <= 0) {
+            throw new BusinessRuleViolationException(INVALID_PAYLOAD_MSG);
+        }
+        if (request.getFleetId() == null) {
+            throw new BusinessRuleViolationException("Fleet ID is required");
+        }
+        validatePositiveOptional(request.getMaxSpeedKm(), INVALID_SPEED_MSG);
+        validatePositiveOptional(request.getCargoSpaceLiters(), INVALID_CARGO_MSG);
+        return request.getName().trim();
+    }
+
+    private Robot buildRobot(RobotCreateRequestDto request, Fleet fleet, String trimmedName, String normalizedType) {
+        String trimmedModel = normalizeOptionalText(request.getModel());
+        float maxSpeed = request.getMaxSpeedKm() != null ? request.getMaxSpeedKm() : DEFAULT_MAX_SPEED_KM;
+        double cargoSpace = request.getCargoSpaceLiters() != null ? request.getCargoSpaceLiters() : DEFAULT_CARGO_SPACE_LITERS;
+
+        if (TYPE_REFRIGERATED.equals(normalizedType)) {
+            float minTemp = request.getMinTempC() != null ? request.getMinTempC() : SAFE_MIN_TEMP_C;
+            float maxTemp = request.getMaxTempC() != null ? request.getMaxTempC() : SAFE_MAX_TEMP_C;
+            float targetTemp = request.getTargetTempC() != null ? request.getTargetTempC() : DEFAULT_TARGET_TEMP_C;
+            validateTemperatureBounds(minTemp, maxTemp, targetTemp);
+
+            return Refrigerated.builder()
+                    .name(trimmedName)
+                    .model(trimmedModel)
+                    .fleet(fleet)
+                    .status(RobotStatus.OFFLINE)
+                    .lifecycle(RobotLifecycle.REGISTERED)
+                    .battery(FULL_BATTERY)
+                    .mileageKm(0.0f)
+                    .maxSpeedKm(maxSpeed)
+                    .maxWeight(request.getMaxWeight())
+                    .curWeight(0.0f)
+                    .cargoSpaceLiters(cargoSpace)
+                    .minTempC(minTemp)
+                    .maxTempC(maxTemp)
+                    .targetTempC(targetTemp)
+                    .currentTempC(targetTemp)
+                    .build();
+        }
+
+        return Standard.builder()
+                .name(trimmedName)
+                .model(trimmedModel)
+                .fleet(fleet)
+                .status(RobotStatus.OFFLINE)
+                .lifecycle(RobotLifecycle.REGISTERED)
+                .battery(FULL_BATTERY)
+                .mileageKm(0.0f)
+                .maxSpeedKm(maxSpeed)
+                .maxWeight(request.getMaxWeight())
+                .curWeight(0.0f)
+                .cargoSpaceLiters(cargoSpace)
+                .build();
+    }
+
+    private void applyNameUpdate(Robot robot, UUID robotId, UUID fleetId, String name) {
+        if (name == null) {
+            return;
+        }
+        if (name.isBlank()) {
+            throw new BusinessRuleViolationException(NAME_REQUIRED_MSG);
+        }
+        String trimmedName = name.trim();
+        if (robotRepository.existsByFleetIdAndNameIgnoreCaseAndIdNot(fleetId, trimmedName, robotId)) {
+            throw new BusinessRuleViolationException(DUPLICATE_NAME_PREFIX + trimmedName);
+        }
+        robot.setName(trimmedName);
+    }
+
+    private void applyNumericUpdates(Robot robot, RobotUpdateRequestDto request) {
+        if (request.getMaxWeight() != null) {
+            validatePositiveOptional(request.getMaxWeight(), INVALID_PAYLOAD_MSG);
+            robot.setMaxWeight(request.getMaxWeight());
+        }
+        if (request.getMaxSpeedKm() != null) {
+            validatePositiveOptional(request.getMaxSpeedKm(), INVALID_SPEED_MSG);
+            robot.setMaxSpeedKm(request.getMaxSpeedKm());
+        }
+        if (request.getCargoSpaceLiters() != null) {
+            validatePositiveOptional(request.getCargoSpaceLiters(), INVALID_CARGO_MSG);
+            robot.setCargoSpaceLiters(request.getCargoSpaceLiters());
+        }
+    }
+
+    private void applyTemperatureUpdates(Refrigerated refrigerated, RobotUpdateRequestDto request) {
+        Float minTemp = request.getMinTempC() != null ? request.getMinTempC() : refrigerated.getMinTempC();
+        Float maxTemp = request.getMaxTempC() != null ? request.getMaxTempC() : refrigerated.getMaxTempC();
+        Float targetTemp = request.getTargetTempC() != null ? request.getTargetTempC() : refrigerated.getTargetTempC();
+
+        if (minTemp != null && maxTemp != null) {
+            validateTemperatureBounds(minTemp, maxTemp, targetTemp);
+        }
+        if (request.getMinTempC() != null) {
+            refrigerated.setMinTempC(request.getMinTempC());
+        }
+        if (request.getMaxTempC() != null) {
+            refrigerated.setMaxTempC(request.getMaxTempC());
+        }
+        if (request.getTargetTempC() != null) {
+            refrigerated.setTargetTempC(request.getTargetTempC());
+        }
+    }
+
+    private boolean isLifecycleTransitionAllowed(RobotLifecycle current, RobotLifecycle next) {
+        return switch (current) {
+            case REGISTERED, OUT_OF_SERVICE -> next == RobotLifecycle.ACTIVE || next == RobotLifecycle.RETIRED;
+            case ACTIVE -> isDisablingLifecycle(next);
+            case RETIRED -> false;
+        };
+    }
+
+    private boolean isDisablingLifecycle(RobotLifecycle lifecycle) {
+        return lifecycle == RobotLifecycle.OUT_OF_SERVICE || lifecycle == RobotLifecycle.RETIRED;
+    }
+
+    private void applyLifecycleStatus(Robot robot, RobotLifecycle next) {
+        if (next == RobotLifecycle.ACTIVE && robot.getStatus() == RobotStatus.OFFLINE) {
+            robot.setStatus(RobotStatus.IDLE);
+        } else if (isDisablingLifecycle(next)) {
+            robot.setStatus(RobotStatus.OFFLINE);
+        }
+    }
+
+    private void applyBatteryTelemetry(Robot robot, Float battery) {
+        if (battery == null) {
+            return;
+        }
+        robot.setBattery(battery);
+
+        // BR8: Low battery alert threshold 20%
+        if (battery < LOW_BATTERY_THRESHOLD) {
+            alertService.createAlert(
+                    robot.getFleet().getId(),
+                    robot.getId(),
+                    AlertType.LOW_BATTERY,
+                    String.format(Locale.ROOT, "Low battery: %s (%.0f %%)", robot.getName(), battery),
+                    battery
+            );
+            if (robot.getStatus() == RobotStatus.IDLE) {
+                robot.setStatus(RobotStatus.CHARGING);
+            }
+        } else if (battery >= FULL_BATTERY && robot.getStatus() == RobotStatus.CHARGING) {
+            robot.setStatus(RobotStatus.IDLE);
+        }
+    }
+
+    private void applyTemperatureTelemetry(Robot robot, Float currentTempC) {
+        if (!(robot instanceof Refrigerated refrigerated) || currentTempC == null) {
+            return;
+        }
+        refrigerated.setCurrentTempC(currentTempC);
+
+        // BR9: Refrigerated safe range 2.0 to 8.0 °C
+        if (currentTempC < SAFE_MIN_TEMP_C || currentTempC > SAFE_MAX_TEMP_C) {
+            alertService.createAlert(
+                    robot.getFleet().getId(),
+                    robot.getId(),
+                    AlertType.TEMP_OUT_OF_RANGE,
+                    String.format(Locale.ROOT, "Temperature out of range: %s (%.1f °C)", robot.getName(), currentTempC),
+                    currentTempC
+            );
+        }
+    }
+
+    private void validatePositiveOptional(Number value, String message) {
+        if (value != null && value.doubleValue() <= 0) {
+            throw new BusinessRuleViolationException(message);
+        }
     }
 
     private String normalizeRobotType(String robotType) {
@@ -385,6 +418,10 @@ public class RobotService {
             return !(robot instanceof Refrigerated);
         }
         return false;
+    }
+
+    private String normalizeSearch(String search) {
+        return search != null && !search.isBlank() ? search.trim().toLowerCase(Locale.ROOT) : null;
     }
 
     private boolean matchesSearch(Robot robot, String normalizedSearch) {
