@@ -60,6 +60,7 @@ public class RobotController {
         }
         authService.requireUser(session);
         if (fleetId == null) throw new com.tahelaev.tahelaev.exception.ResourceNotFoundException("Robot not found");
+        authService.permittedFleet(fleetId, session);
         return ResponseEntity.ok(robotService.getRobotById(id, fleetId));
     }
 
@@ -73,13 +74,13 @@ public class RobotController {
     public ResponseEntity<RobotDto> updateLifecycle(
             @PathVariable UUID id,
             @Valid @RequestBody RobotLifecycleUpdateDto request, HttpSession session) {
-        authService.requireRole(session, "SYSTEM_ADMIN");
+        authService.requireSystemAdminForRobot(id, session);
         return ResponseEntity.ok(robotService.updateLifecycle(id, request));
     }
 
     @DeleteMapping("/{id}")
     public ResponseEntity<Void> deleteRobot(@PathVariable UUID id, HttpSession session) {
-        authService.requireRole(session, "SYSTEM_ADMIN");
+        authService.requireSystemAdminForRobot(id, session);
         robotService.deleteRobot(id);
         return ResponseEntity.noContent().build();
     }
@@ -88,19 +89,19 @@ public class RobotController {
     public ResponseEntity<RobotDto> updateTelemetry(
             @PathVariable UUID id,
             @RequestBody RobotTelemetryDto telemetry, HttpSession session) {
-        authService.requireRole(session, "SYSTEM_ADMIN");
+        authService.requireSystemAdminForRobot(id, session);
         return ResponseEntity.ok(robotService.updateTelemetry(id, telemetry));
     }
 
     @PostMapping("/{id}/pause")
     public ResponseEntity<RobotDto> pauseRobot(@PathVariable UUID id, HttpSession session) {
-        authService.requireRole(session, "SYSTEM_ADMIN");
+        authService.requireSystemAdminForRobot(id, session);
         return ResponseEntity.ok(robotService.pauseRobot(id));
     }
 
     @PostMapping("/{id}/resume")
     public ResponseEntity<RobotDto> resumeRobot(@PathVariable UUID id, HttpSession session) {
-        authService.requireRole(session, "SYSTEM_ADMIN");
+        authService.requireSystemAdminForRobot(id, session);
         return ResponseEntity.ok(robotService.resumeRobot(id));
     }
 }

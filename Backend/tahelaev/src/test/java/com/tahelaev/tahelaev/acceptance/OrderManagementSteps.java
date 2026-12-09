@@ -13,6 +13,7 @@ import com.tahelaev.tahelaev.repository.EndUserRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.PlatformManagerRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.service.AuthService;
 import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
@@ -21,6 +22,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.mock.web.MockHttpSession;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -203,10 +205,18 @@ public class OrderManagementSteps {
     @Then("the order shows the {string} tag in my order list and in the System Admin's order list")
     public void theOrderShowsTheUrgentTag(String tag) throws Exception {
         assertThat(tag).isEqualTo("Urgent");
-        mockMvc.perform(get("/api/parcels/user/{id}", endUser.getId()))
+        MockHttpSession endUserSession = new MockHttpSession();
+        endUserSession.setAttribute(AuthService.USER_ID, endUser.getId());
+        endUserSession.setAttribute(AuthService.ROLE, "END_USER");
+        endUserSession.setAttribute(AuthService.FLEET_ID, fleet.getId());
+        mockMvc.perform(get("/api/parcels/user/{id}", endUser.getId()).session(endUserSession))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].isUrgent").value(true));
-        mockMvc.perform(get("/api/parcels/fleet/{id}", fleet.getId()))
+        MockHttpSession adminSession = new MockHttpSession();
+        adminSession.setAttribute(AuthService.USER_ID, UUID.randomUUID());
+        adminSession.setAttribute(AuthService.ROLE, "SYSTEM_ADMIN");
+        adminSession.setAttribute(AuthService.FLEET_ID, fleet.getId());
+        mockMvc.perform(get("/api/parcels/fleet/{id}", fleet.getId()).session(adminSession))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].isUrgent").value(true));
     }

@@ -57,7 +57,7 @@ export default function App() {
   if (!user) return <Login onPick={login} />;
 
   const nav = NAV[user.role];
-  const title = order ? 'Order details' : nav.find((n) => n.id === page)?.label;
+  const title = order ? 'Order details' : user.supportMode ? 'Support mode' : nav.find((n) => n.id === page)?.label;
 
   let content;
   if (order) {
@@ -77,7 +77,18 @@ export default function App() {
   } else if (page === 'orders') {
     content = <OrderList title={`Orders · ${fleetName(user.fleetId)}`} load={() => api.ordersByFleet(user.fleetId)} deps={[user.fleetId]} onOpen={setOrder} />;
   } else if (page === 'fleet') {
-    content = <Fleet user={user} readOnly={user.supportMode === true} />;
+    content = user.supportMode ? (
+      <>
+        <Fleet user={user} readOnly />
+        <OrderList
+          title={`Active orders · ${fleetName(user.fleetId)}`}
+          activeOnly
+          load={() => api.ordersByFleet(user.fleetId)}
+          deps={[user.fleetId]}
+          onOpen={setOrder}
+        />
+      </>
+    ) : <Fleet user={user} />;
   } else if (page === 'alerts') {
     content = <Alerts user={user} />;
   } else if (page === 'hospitals') {

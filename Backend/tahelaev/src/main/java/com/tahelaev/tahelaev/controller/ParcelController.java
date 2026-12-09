@@ -36,13 +36,17 @@ public class ParcelController {
     }
 
     @GetMapping("/{id}")
-    public ResponseEntity<ParcelDto> getParcelById(@PathVariable Long id) {
-        return ResponseEntity.ok(parcelService.getParcelById(id));
+    public ResponseEntity<ParcelDto> getParcelById(@PathVariable Long id, HttpSession session) {
+        ParcelDto parcel = parcelService.getParcelById(id);
+        authService.permittedReadFleet(parcel.getFleetId(), session);
+        return ResponseEntity.ok(parcel);
     }
 
     @GetMapping("/track/{trackingCode}")
-    public ResponseEntity<ParcelDto> getParcelByTrackingCode(@PathVariable String trackingCode) {
-        return ResponseEntity.ok(parcelService.getParcelByTrackingCode(trackingCode));
+    public ResponseEntity<ParcelDto> getParcelByTrackingCode(@PathVariable String trackingCode, HttpSession session) {
+        ParcelDto parcel = parcelService.getParcelByTrackingCode(trackingCode);
+        authService.permittedReadFleet(parcel.getFleetId(), session);
+        return ResponseEntity.ok(parcel);
     }
 
     @GetMapping("/fleet/{fleetId}")
@@ -52,7 +56,11 @@ public class ParcelController {
     }
 
     @GetMapping("/user/{userId}")
-    public ResponseEntity<List<ParcelDto>> getParcelsByUser(@PathVariable UUID userId) {
+    public ResponseEntity<List<ParcelDto>> getParcelsByUser(@PathVariable UUID userId, HttpSession session) {
+        UUID authenticatedUser = authService.requireUser(session);
+        if (!authenticatedUser.equals(userId)) {
+            throw new com.tahelaev.tahelaev.exception.ResourceNotFoundException("Order not found");
+        }
         return ResponseEntity.ok(parcelService.getParcelsByEndUser(userId));
     }
 

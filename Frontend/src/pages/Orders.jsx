@@ -6,7 +6,7 @@ const FLOW = ['CREATED', 'ASSIGNED', 'IN_TRANSIT', 'DELIVERED'];
 const CANCELLABLE = ['CREATED', 'ASSIGNED']; // BR5
 
 /** Order list for a patient (US08) or a hospital admin (US02 / US11). */
-export function OrderList({ load, deps, title, onOpen, showTrack = false }) {
+export function OrderList({ load, deps, title, onOpen, showTrack = false, activeOnly = false }) {
   const { data, error, loading, reload } = useLoad(load, deps);
   const [code, setCode] = useState('');
   const [trackError, setTrackError] = useState(null);
@@ -21,7 +21,10 @@ export function OrderList({ load, deps, title, onOpen, showTrack = false }) {
     }
   };
 
-  const orders = [...(data || [])].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+  const activeStatuses = new Set(['CREATED', 'ASSIGNED', 'IN_TRANSIT']);
+  const orders = [...(data || [])]
+    .filter((order) => !activeOnly || activeStatuses.has(order.status))
+    .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 
   return (
     <div className="stack">

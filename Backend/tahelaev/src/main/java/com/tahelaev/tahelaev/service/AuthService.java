@@ -10,6 +10,7 @@ import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.AuthenticationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.UserRepository;
 import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
@@ -29,6 +30,7 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final FleetRepository fleetRepository;
+    private final RobotRepository robotRepository;
 
     public UserDto login(String email, String password, HttpSession session) {
         User user = userRepository.findByEmail(email.trim().toLowerCase())
@@ -69,6 +71,25 @@ public class AuthService {
             if (!Objects.equals(supportFleet, requestedFleet)) throw new ForbiddenOperationException("Open a hospital in support mode first");
         }
         return requestedFleet;
+    }
+
+    /** Read access for resources which an End User may view in their own hospital. */
+    public UUID permittedReadFleet(UUID requestedFleet, HttpSession session) {
+        String role = requireRole(session, "SYSTEM_ADMIN", "PLATFORM_ADMIN", "END_USER");
+        if ("END_USER".equals(role)) {
+            UUID ownFleet = (UUID) session.getAttribute(FLEET_ID);
+            if (!Objects.equals(ownFleet, requestedFleet)) throw new ResourceNotFoundException("Order not found");
+            return requestedFleet;
+        }
+        return permittedFleet(requestedFleet, session);
+    }
+
+    public void requireSystemAdminForRobot(UUID robotId, HttpSession session) {
+        requireRole(session, "SYSTEM_ADMIN");
+        UUID fleetId = robotRepository.findById(robotId)
+                .map(robot -> robot.getFleet() == null ? null : robot.getFleet().getId())
+                .orElseThrow(() -> new ResourceNotFoundException("Robot not found"));
+        permittedFleet(fleetId, session);
     }
 
     public void requireSystemAdminForFleet(UUID fleetId, HttpSession session) {
