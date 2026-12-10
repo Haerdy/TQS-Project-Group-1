@@ -30,9 +30,11 @@ public class AuthService {
     private AuthenticatedUser toPrincipal(User user) {
         String role;
         java.util.UUID fleetId = null;
+        String address = null;
         if (user instanceof EndUser endUser) {
             role = "END_USER";
             fleetId = endUser.getFleet() == null ? null : endUser.getFleet().getId();
+            address = endUser.getAddress();
         } else if (user instanceof SystemAdmin admin) {
             role = "SYSTEM_ADMIN";
             fleetId = admin.getFleet() == null ? null : admin.getFleet().getId();
@@ -41,6 +43,6 @@ public class AuthService {
         } else {
             throw new IllegalArgumentException("Unsupported user type");
         }
-        return new AuthenticatedUser(user.getId(), user.getName(), user.getEmail(), role, fleetId);
+        return new AuthenticatedUser(user.getId(), user.getName(), user.getEmail(), role, fleetId, address);
     }
 }

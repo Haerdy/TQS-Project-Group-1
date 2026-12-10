@@ -24,10 +24,13 @@ public class UserController {
 
     @PostMapping("/end-users")
     public ResponseEntity<UserDto> createEndUser(@RequestBody UserDto request) {
+        String password = request.getPassword() == null || request.getPassword().isBlank()
+                ? "password123"
+                : request.getPassword();
         UserDto user = userService.createEndUser(
                 request.getName(),
                 request.getEmail(),
-                "password123", // default or provided password
+                password,
                 request.getAddress(),
                 request.getFleetId()
         );
