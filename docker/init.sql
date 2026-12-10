@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS instance_price_policies (
 CREATE TABLE IF NOT EXISTS robots (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     name VARCHAR(255) NOT NULL,
+    model VARCHAR(255),
     status VARCHAR(50) NOT NULL,
     lifecycle VARCHAR(50) NOT NULL,
     battery REAL NOT NULL DEFAULT 100.0,
@@ -240,72 +241,72 @@ ON CONFLICT (id) DO NOTHING;
 
 -- F. Insert Robots (Fleet 1: 3 Standard, 2 Refrigerated)
 -- Robot 1: Standard (HCA-STD-01) - Will have Parcel 2 assigned
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r1010101-0001-0000-0000-000000000001', 'HCA-STD-01', 'EN_ROUTE', 'ACTIVE', 92.0, 14.5, 20.0, 10.0, 0.24, 45.0, 40.6300, -8.6500, '11111111-1111-1111-1111-111111111111', 'STANDARD')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('10101010-0001-0000-0000-000000000001', 'HCA-STD-01', 'MedBot S1', 'EN_ROUTE', 'ACTIVE', 92.0, 14.5, 20.0, 10.0, 0.24, 45.0, 40.6300, -8.6500, '11111111-1111-1111-1111-111111111111', 'STANDARD')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO standard_robots (id) VALUES ('r1010101-0001-0000-0000-000000000001') ON CONFLICT (id) DO NOTHING;
+INSERT INTO standard_robots (id) VALUES ('10101010-0001-0000-0000-000000000001') ON CONFLICT (id) DO NOTHING;
 
 -- Robot 2: Standard (HCA-STD-02) - Idle
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r1010101-0002-0000-0000-000000000002', 'HCA-STD-02', 'IDLE', 'ACTIVE', 85.0, 32.0, 20.0, 8.0, 0.0, 40.0, 40.6310, -8.6510, '11111111-1111-1111-1111-111111111111', 'STANDARD')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('10101010-0002-0000-0000-000000000002', 'HCA-STD-02', 'MedBot S1', 'IDLE', 'ACTIVE', 85.0, 32.0, 20.0, 8.0, 0.0, 40.0, 40.6310, -8.6510, '11111111-1111-1111-1111-111111111111', 'STANDARD')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO standard_robots (id) VALUES ('r1010101-0002-0000-0000-000000000002') ON CONFLICT (id) DO NOTHING;
+INSERT INTO standard_robots (id) VALUES ('10101010-0002-0000-0000-000000000002') ON CONFLICT (id) DO NOTHING;
 
 -- Robot 3: Standard (HCA-STD-03) - Idle
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r1010101-0003-0000-0000-000000000003', 'HCA-STD-03', 'IDLE', 'ACTIVE', 78.0, 48.0, 20.0, 12.0, 0.0, 50.0, 40.6320, -8.6520, '11111111-1111-1111-1111-111111111111', 'STANDARD')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('10101010-0003-0000-0000-000000000003', 'HCA-STD-03', 'MedBot S2', 'IDLE', 'ACTIVE', 78.0, 48.0, 20.0, 12.0, 0.0, 50.0, 40.6320, -8.6520, '11111111-1111-1111-1111-111111111111', 'STANDARD')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO standard_robots (id) VALUES ('r1010101-0003-0000-0000-000000000003') ON CONFLICT (id) DO NOTHING;
+INSERT INTO standard_robots (id) VALUES ('10101010-0003-0000-0000-000000000003') ON CONFLICT (id) DO NOTHING;
 
 -- Robot 4: Refrigerated (HCA-REF-01) - Will have Parcel 1 assigned
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r1010101-0004-0000-0000-000000000004', 'HCA-REF-01', 'EN_ROUTE', 'ACTIVE', 88.0, 21.0, 18.0, 8.0, 0.35, 35.0, 40.6305, -8.6515, '11111111-1111-1111-1111-111111111111', 'REFRIGERATED')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('10101010-0004-0000-0000-000000000004', 'HCA-REF-01', 'MedBot M2', 'EN_ROUTE', 'ACTIVE', 88.0, 21.0, 18.0, 8.0, 0.35, 35.0, 40.6305, -8.6515, '11111111-1111-1111-1111-111111111111', 'REFRIGERATED')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO refrigerated_robots (id, min_temp_c, max_temp_c, target_temp_c, current_temp_c)
-VALUES ('r1010101-0004-0000-0000-000000000004', 2.0, 8.0, 4.0, 4.2)
+VALUES ('10101010-0004-0000-0000-000000000004', 2.0, 8.0, 4.0, 4.2)
 ON CONFLICT (id) DO NOTHING;
 
 -- Robot 5: Refrigerated (HCA-REF-02) - Idle
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r1010101-0005-0000-0000-000000000005', 'HCA-REF-02', 'IDLE', 'ACTIVE', 95.0, 8.0, 18.0, 10.0, 0.0, 40.0, 40.6315, -8.6525, '11111111-1111-1111-1111-111111111111', 'REFRIGERATED')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('10101010-0005-0000-0000-000000000005', 'HCA-REF-02', 'MedBot M2', 'IDLE', 'ACTIVE', 95.0, 8.0, 18.0, 10.0, 0.0, 40.0, 40.6315, -8.6525, '11111111-1111-1111-1111-111111111111', 'REFRIGERATED')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO refrigerated_robots (id, min_temp_c, max_temp_c, target_temp_c, current_temp_c)
-VALUES ('r1010101-0005-0000-0000-000000000005', 2.0, 8.0, 4.0, 3.9)
+VALUES ('10101010-0005-0000-0000-000000000005', 2.0, 8.0, 4.0, 3.9)
 ON CONFLICT (id) DO NOTHING;
 
 -- G. Insert Robots (Fleet 2: 3 Standard, 2 Refrigerated)
 -- Robot 6: Standard (HUC-STD-01) - Will have Parcel 3 assigned
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r2020202-0001-0000-0000-000000000001', 'HUC-STD-01', 'EN_ROUTE', 'ACTIVE', 90.0, 18.0, 20.0, 10.0, 0.75, 45.0, 40.2100, -8.4100, '22222222-2222-2222-2222-222222222222', 'STANDARD')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('20202020-0001-0000-0000-000000000001', 'HUC-STD-01', 'MedBot S1', 'EN_ROUTE', 'ACTIVE', 90.0, 18.0, 20.0, 10.0, 0.75, 45.0, 40.2100, -8.4100, '22222222-2222-2222-2222-222222222222', 'STANDARD')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO standard_robots (id) VALUES ('r2020202-0001-0000-0000-000000000001') ON CONFLICT (id) DO NOTHING;
+INSERT INTO standard_robots (id) VALUES ('20202020-0001-0000-0000-000000000001') ON CONFLICT (id) DO NOTHING;
 
 -- Robot 7: Standard (HUC-STD-02) - Idle
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r2020202-0002-0000-0000-000000000002', 'HUC-STD-02', 'IDLE', 'ACTIVE', 82.0, 25.0, 20.0, 10.0, 0.0, 45.0, 40.2110, -8.4110, '22222222-2222-2222-2222-222222222222', 'STANDARD')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('20202020-0002-0000-0000-000000000002', 'HUC-STD-02', 'MedBot S1', 'IDLE', 'ACTIVE', 82.0, 25.0, 20.0, 10.0, 0.0, 45.0, 40.2110, -8.4110, '22222222-2222-2222-2222-222222222222', 'STANDARD')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO standard_robots (id) VALUES ('r2020202-0002-0000-0000-000000000002') ON CONFLICT (id) DO NOTHING;
+INSERT INTO standard_robots (id) VALUES ('20202020-0002-0000-0000-000000000002') ON CONFLICT (id) DO NOTHING;
 
 -- Robot 8: Standard (HUC-STD-03) - Idle
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r2020202-0003-0000-0000-000000000003', 'HUC-STD-03', 'IDLE', 'ACTIVE', 100.0, 5.0, 20.0, 15.0, 0.0, 60.0, 40.2120, -8.4120, '22222222-2222-2222-2222-222222222222', 'STANDARD')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('20202020-0003-0000-0000-000000000003', 'HUC-STD-03', 'MedBot S2', 'IDLE', 'ACTIVE', 100.0, 5.0, 20.0, 15.0, 0.0, 60.0, 40.2120, -8.4120, '22222222-2222-2222-2222-222222222222', 'STANDARD')
 ON CONFLICT (id) DO NOTHING;
-INSERT INTO standard_robots (id) VALUES ('r2020202-0003-0000-0000-000000000003') ON CONFLICT (id) DO NOTHING;
+INSERT INTO standard_robots (id) VALUES ('20202020-0003-0000-0000-000000000003') ON CONFLICT (id) DO NOTHING;
 
 -- Robot 9: Refrigerated (HUC-REF-01) - Idle
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r2020202-0004-0000-0000-000000000004', 'HUC-REF-01', 'IDLE', 'ACTIVE', 85.0, 12.0, 18.0, 8.0, 0.0, 35.0, 40.2105, -8.4105, '22222222-2222-2222-2222-222222222222', 'REFRIGERATED')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('20202020-0004-0000-0000-000000000004', 'HUC-REF-01', 'MedBot M2', 'IDLE', 'ACTIVE', 85.0, 12.0, 18.0, 8.0, 0.0, 35.0, 40.2105, -8.4105, '22222222-2222-2222-2222-222222222222', 'REFRIGERATED')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO refrigerated_robots (id, min_temp_c, max_temp_c, target_temp_c, current_temp_c)
-VALUES ('r2020202-0004-0000-0000-000000000004', 2.0, 8.0, 4.0, 4.0)
+VALUES ('20202020-0004-0000-0000-000000000004', 2.0, 8.0, 4.0, 4.0)
 ON CONFLICT (id) DO NOTHING;
 
 -- Robot 10: Refrigerated (HUC-REF-02) - Will have Parcel 4 assigned
-INSERT INTO robots (id, name, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
-VALUES ('r2020202-0005-0000-0000-000000000005', 'HUC-REF-02', 'EN_ROUTE', 'ACTIVE', 91.0, 16.0, 18.0, 8.0, 0.15, 35.0, 40.2115, -8.4115, '22222222-2222-2222-2222-222222222222', 'REFRIGERATED')
+INSERT INTO robots (id, name, model, status, lifecycle, battery, mileage_km, max_speed_km, max_weight, cur_weight, cargo_space_liters, latitude, longitude, fleet_id, robot_type)
+VALUES ('20202020-0005-0000-0000-000000000005', 'HUC-REF-02', 'MedBot M2', 'EN_ROUTE', 'ACTIVE', 91.0, 16.0, 18.0, 8.0, 0.15, 35.0, 40.2115, -8.4115, '22222222-2222-2222-2222-222222222222', 'REFRIGERATED')
 ON CONFLICT (id) DO NOTHING;
 INSERT INTO refrigerated_robots (id, min_temp_c, max_temp_c, target_temp_c, current_temp_c)
-VALUES ('r2020202-0005-0000-0000-000000000005', 2.0, 8.0, 4.0, 4.5)
+VALUES ('20202020-0005-0000-0000-000000000005', 2.0, 8.0, 4.0, 4.5)
 ON CONFLICT (id) DO NOTHING;
 
 -- H. Insert 4 Parcels (ASSIGNED to 4 specific robots)
@@ -321,28 +322,28 @@ INSERT INTO parcels (
         1, 'TRK-AVEIRO-REF01', '4120', 'M', 0.35, TRUE, 4.0,
         'Rua da Boavista 12, Aveiro', 'ASSIGNED', NOW(), NOW() + INTERVAL '2 hours', 'Farmácia Hospitalar Central Aveiro', TRUE,
         2.5, 2.00, 77.50, 5.00, 10.0, 7.75, 10.0, 8.25, 98.50,
-        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1', 'r1010101-0004-0000-0000-000000000004', '11111111-1111-1111-1111-111111111111'
+        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1', '10101010-0004-0000-0000-000000000004', '11111111-1111-1111-1111-111111111111'
     ),
     -- Parcel 2: Assigned to HCA-STD-01 (Fleet 1, Standard)
     (
         2, 'TRK-AVEIRO-STD01', '8954', 'S', 0.24, FALSE, NULL,
         'Avenida Doutor Lourenço Peixinho 145, Aveiro', 'ASSIGNED', NOW(), NOW() + INTERVAL '3 hours', 'Farmácia Hospitalar Central Aveiro', FALSE,
         2.0, 1.50, 14.10, 3.00, 10.0, 1.41, 10.0, 1.71, 20.22,
-        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2', 'r1010101-0001-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111'
+        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2', '10101010-0001-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111'
     ),
     -- Parcel 3: Assigned to HUC-STD-01 (Fleet 2, Standard)
     (
         3, 'TRK-COIMBRA-STD01', '7231', 'L', 0.75, FALSE, NULL,
         'Rua de São Martinho 88, Coimbra', 'ASSIGNED', NOW(), NOW() + INTERVAL '4 hours', 'Farmácia Geral HUC Coimbra', FALSE,
         3.0, 1.75, 8.74, 5.25, 10.0, 0.87, 10.0, 1.40, 16.26,
-        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3', 'r2020202-0001-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222'
+        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3', '20202020-0001-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222'
     ),
     -- Parcel 4: Assigned to HUC-REF-02 (Fleet 2, Refrigerated)
     (
         4, 'TRK-COIMBRA-REF01', '6619', 'XS', 0.15, TRUE, 4.0,
         'Praça da República 45, Coimbra', 'ASSIGNED', NOW(), NOW() + INTERVAL '1 hour', 'Farmácia Geral HUC Coimbra', TRUE,
         1.8, 2.25, 44.80, 4.05, 10.0, 4.48, 10.0, 4.89, 58.22,
-        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee4', 'r2020202-0005-0000-0000-000000000005', '22222222-2222-2222-2222-222222222222'
+        'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee4', '20202020-0005-0000-0000-000000000005', '22222222-2222-2222-2222-222222222222'
     )
 ON CONFLICT (id) DO NOTHING;
 
@@ -350,10 +351,10 @@ ON CONFLICT (id) DO NOTHING;
 SELECT setval('parcels_id_seq', (SELECT MAX(id) FROM parcels));
 
 -- Update the 4 assigned robots with their current_parcel_id
-UPDATE robots SET current_parcel_id = 1 WHERE id = 'r1010101-0004-0000-0000-000000000004';
-UPDATE robots SET current_parcel_id = 2 WHERE id = 'r1010101-0001-0000-0000-000000000001';
-UPDATE robots SET current_parcel_id = 3 WHERE id = 'r2020202-0001-0000-0000-000000000001';
-UPDATE robots SET current_parcel_id = 4 WHERE id = 'r2020202-0005-0000-0000-000000000005';
+UPDATE robots SET current_parcel_id = 1 WHERE id = '10101010-0004-0000-0000-000000000004';
+UPDATE robots SET current_parcel_id = 2 WHERE id = '10101010-0001-0000-0000-000000000001';
+UPDATE robots SET current_parcel_id = 3 WHERE id = '20202020-0001-0000-0000-000000000001';
+UPDATE robots SET current_parcel_id = 4 WHERE id = '20202020-0005-0000-0000-000000000005';
 
 -- Status history of the 4 seeded parcels: created, then assigned
 INSERT INTO parcel_status_changes (parcel_id, status, changed_at)

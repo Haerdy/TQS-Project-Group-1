@@ -126,10 +126,10 @@ export const api = {
     return request('GET', `/robots/fleet/${fleetId}${qs ? `?${qs}` : ''}`);
   },
   registerRobot: (body) => request('POST', '/robots', body),
-  setLifecycle: (id, lifecycle) => request('PATCH', `/robots/${id}/lifecycle`, { lifecycle }),
-  deleteRobot: (id) => request('DELETE', `/robots/${id}`),
-  pauseRobot: (id) => request('POST', `/robots/${id}/pause`),
-  resumeRobot: (id) => request('POST', `/robots/${id}/resume`),
+  setLifecycle: (fleetId, id, lifecycle) => request('PATCH', `/robots/fleet/${fleetId}/${id}/lifecycle`, { lifecycle }),
+  deleteRobot: (fleetId, id) => request('DELETE', `/robots/fleet/${fleetId}/${id}`),
+  pauseRobot: (fleetId, id) => request('POST', `/robots/fleet/${fleetId}/${id}/pause`),
+  resumeRobot: (fleetId, id) => request('POST', `/robots/fleet/${fleetId}/${id}/resume`),
 
   // Alerts (US11)
   alerts: (fleetId, unacknowledgedOnly) =>
