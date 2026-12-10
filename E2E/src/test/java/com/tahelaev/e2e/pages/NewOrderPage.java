@@ -1,0 +1,68 @@
+package com.tahelaev.e2e.pages;
+
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
+import com.microsoft.playwright.options.AriaRole;
+import com.tahelaev.e2e.support.Medicine;
+
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+
+/** "New order": the medicine catalogue, the delivery details and the summary with the price preview (US06, US07). */
+public class NewOrderPage {
+
+    /**
+     * The confirm button carries the previewed total once the price is known, e.g. "Confirm order · 10,90 €".
+     * pt-PT puts a no-break space before the euro sign, which Java's \s does not match.
+     */
+    private static final Pattern PRICED_CONFIRM = Pattern.compile("Confirm order · (\\d+(?:\\.\\d{3})*,\\d{2})[\\s\\u00A0]€");
+    private static final Pattern CONFIRMATION = Pattern.compile("Order (\\S+) confirmed\\. Pickup code: (\\S+)");
+
+    private final Page page;
+
+    public NewOrderPage(Page page) {
+        this.page = page;
+    }
+
+    public void add(int quantity, Medicine medicine) {
+        Locator add = page.getByRole(AriaRole.BUTTON,
+                new Page.GetByRoleOptions().setName("Add " + medicine.displayName).setExact(true));
+        for (int i = 0; i < quantity; i++) {
+            add.click();
+        }
+    }
+
+    public Locator confirmButton() {
+        return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm order"));
+    }
+
+    /** Waits for the price preview to reach the confirm button, and returns the total it shows. */
+    public double previewedTotal() {
+        assertThat(confirmButton()).hasText(PRICED_CONFIRM);
+        Matcher matcher = PRICED_CONFIRM.matcher(confirmButton().innerText());
+        if (!matcher.find()) {
+            throw new AssertionError("No price on the confirm button: " + confirmButton().innerText());
+        }
+        return Double.parseDouble(matcher.group(1).replace(".", "").replace(',', '.'));
+    }
+
+    public void confirm() {
+        confirmButton().click();
+    }
+
+    public Locator confirmation() {
+        return page.getByText(CONFIRMATION);
+    }
+
+    /** The tracking code and the pickup code announced after confirming, in that order. */
+    public String[] confirmedCodes() {
+        assertThat(confirmation()).isVisible();
+        Matcher matcher = CONFIRMATION.matcher(confirmation().innerText());
+        if (!matcher.find()) {
+            throw new AssertionError("Unexpected confirmation: " + confirmation().innerText());
+        }
+        return new String[] {matcher.group(1), matcher.group(2)};
+    }
+}

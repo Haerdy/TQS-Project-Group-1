@@ -1,0 +1,11 @@
+# Runs the stack for the end-to-end tests as its own Compose project, next to (not instead of) a development
+# stack: its own containers and its own database volume, so `down -v` removes only the test data.
+#   docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml up --build -d
+#   docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml down -v
+services:
+  frontend:
+    container_name: tahelaev-e2e-frontend
+  backend:
+    container_name: tahelaev-e2e-backend
+  postgres:
+    container_name: tahelaev-e2e-postgres
