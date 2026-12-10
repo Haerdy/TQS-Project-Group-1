@@ -29,6 +29,7 @@ public class ParcelDto {
     private String statusMessage;
     private LocalDateTime createdAt;
     private LocalDateTime pickupDeadline;
+    private LocalDateTime eta;
     private String pickupAddress;
     @JsonProperty("isUrgent")
     private boolean isUrgent;

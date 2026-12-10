@@ -36,7 +36,10 @@ import org.mockito.Mock;
 import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -79,7 +82,12 @@ class DispatchServiceUS10Test {
     private ParcelService parcelService = new ParcelService(null, null, null, null, null, null, event -> { });
 
     @Spy
-    private RobotService robotService = new RobotService(null, null, null);
+    private RobotService robotService = new RobotService(
+            null, null, null, null, null, null,
+            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC));
+
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
 
     @InjectMocks
     private DispatchService dispatchService;

@@ -64,6 +64,10 @@ public class Alert {
     private Robot robot;
 
     @ManyToOne
+    @JoinColumn(name = "parcel_id")
+    private Parcel parcel;
+
+    @ManyToOne
     @JoinColumn(name = "acknowledged_by_id")
     private SystemAdmin acknowledgedBy;
 }

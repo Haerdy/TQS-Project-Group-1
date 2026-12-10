@@ -2,6 +2,7 @@ package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Location;
+import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.domain.RobotLifecycleLog;
@@ -20,14 +21,16 @@ import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
@@ -59,12 +62,10 @@ public class RobotService {
     private final RobotRepository robotRepository;
     private final FleetRepository fleetRepository;
     private final AlertService alertService;
-    @Autowired
-    private RobotLifecycleLogRepository robotLifecycleLogRepository;
-
-    public void setRobotLifecycleLogRepository(RobotLifecycleLogRepository robotLifecycleLogRepository) {
-        this.robotLifecycleLogRepository = robotLifecycleLogRepository;
-    }
+    private final RobotLifecycleLogRepository robotLifecycleLogRepository;
+    private final ParcelRepository parcelRepository;
+    private final FleetLiveUpdatePublisher liveUpdatePublisher;
+    private final Clock clock;
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {
@@ -141,16 +142,14 @@ public class RobotService {
         String actor = request.getChangedBy() != null && !request.getChangedBy().isBlank()
                 ? request.getChangedBy().trim()
                 : "system";
-        LocalDateTime changedAt = LocalDateTime.now();
-        if (robotLifecycleLogRepository != null) {
-            robotLifecycleLogRepository.save(RobotLifecycleLog.builder()
-                    .robot(robot)
-                    .fromLifecycle(current)
-                    .toLifecycle(next)
-                    .changedBy(actor)
-                    .changedAt(changedAt)
-                    .build());
-        }
+        LocalDateTime changedAt = LocalDateTime.now(clock);
+        robotLifecycleLogRepository.save(RobotLifecycleLog.builder()
+                .robot(robot)
+                .fromLifecycle(current)
+                .toLifecycle(next)
+                .changedBy(actor)
+                .changedAt(changedAt)
+                .build());
         log.info("Robot {} ({}) lifecycle changed from {} to {} by {} at {}",
                 robot.getName(), robot.getId(), current, next, actor, changedAt);
 
@@ -208,20 +207,37 @@ public class RobotService {
             return toDto(robot);
         }
 
-        if (telemetry.getLocation() != null) {
+        boolean isPaused = robot.getStatus() == RobotStatus.PAUSED;
+
+        if (!isPaused && telemetry.getLocation() != null) {
             robot.setLocation(new Location(telemetry.getLocation().getLatitude(), telemetry.getLocation().getLongitude()));
         }
-        if (telemetry.getMileageDeltaKm() != null && telemetry.getMileageDeltaKm() > 0) {
-            robot.setMileageKm(robot.getMileageKm() + telemetry.getMileageDeltaKm());
+        if (!isPaused && telemetry.getMileageDeltaKm() != null && telemetry.getMileageDeltaKm() > 0) {
+            float currentMileage = robot.getMileageKm() != null ? robot.getMileageKm() : 0.0f;
+            robot.setMileageKm(currentMileage + telemetry.getMileageDeltaKm());
         }
         if (telemetry.getStatus() != null) {
-            robot.setStatus(telemetry.getStatus());
+            if (!isPaused || telemetry.getStatus() == RobotStatus.OFFLINE) {
+                robot.setStatus(telemetry.getStatus());
+                if (telemetry.getStatus() == RobotStatus.OFFLINE) {
+                    robot.setPausedAt(null);
+                }
+                if (telemetry.getStatus() == RobotStatus.IDLE && Boolean.TRUE.equals(robot.getReturningToBase())) {
+                    robot.setReturningToBase(false);
+                }
+            }
         }
 
         applyBatteryTelemetry(robot, telemetry.getBattery());
         applyTemperatureTelemetry(robot, telemetry.getCurrentTempC());
+        robot.setLastTelemetryAt(LocalDateTime.now(clock));
 
-        return toDto(robotRepository.save(robot));
+        Robot saved = robotRepository.save(robot);
+        RobotDto dto = toDto(saved);
+        if (saved.getFleet() != null) {
+            liveUpdatePublisher.publishEvent(saved.getFleet().getId(), "robot-telemetry", dto);
+        }
+        return dto;
     }
 
     @Transactional
@@ -230,7 +246,13 @@ public class RobotService {
                 .orElseThrow(() -> new ResourceNotFoundException(ROBOT_NOT_FOUND));
         if (robot.getStatus() == RobotStatus.EN_ROUTE) {
             robot.setStatus(RobotStatus.PAUSED);
+            robot.setPausedAt(LocalDateTime.now(clock));
             robot = robotRepository.save(robot);
+            RobotDto dto = toDto(robot);
+            if (robot.getFleet() != null) {
+                liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "robot-paused", dto);
+            }
+            return dto;
         }
         return toDto(robot);
     }
@@ -240,16 +262,47 @@ public class RobotService {
         Robot robot = robotRepository.findByIdAndFleetId(robotId, fleetId)
                 .orElseThrow(() -> new ResourceNotFoundException(ROBOT_NOT_FOUND));
         if (robot.getStatus() == RobotStatus.PAUSED) {
+            LocalDateTime now = LocalDateTime.now(clock);
+            Duration pauseDuration = Duration.ZERO;
+            if (robot.getPausedAt() != null && now.isAfter(robot.getPausedAt())) {
+                pauseDuration = Duration.between(
+                        robot.getPausedAt().atZone(clock.getZone()),
+                        now.atZone(clock.getZone()));
+            }
+
+            Parcel currentParcel = robot.getCurrentParcel();
+            if (currentParcel != null) {
+                if (currentParcel.getEta() != null) {
+                    currentParcel.setEta(currentParcel.getEta().plus(pauseDuration));
+                    parcelRepository.save(currentParcel);
+                } else if (currentParcel.getDeliveryCost() != null
+                        && currentParcel.getDeliveryCost().getDistanceKm() > 0
+                        && robot.getMaxSpeedKm() != null
+                        && robot.getMaxSpeedKm() > 0) {
+                    long estimatedSeconds = Math.round((currentParcel.getDeliveryCost().getDistanceKm() / robot.getMaxSpeedKm()) * 3600.0);
+                    currentParcel.setEta(now.plusSeconds(Math.max(estimatedSeconds, 60L)));
+                    parcelRepository.save(currentParcel);
+                }
+            }
+
+            robot.setPausedAt(null);
             robot.setStatus(RobotStatus.EN_ROUTE);
             robot = robotRepository.save(robot);
+            RobotDto dto = toDto(robot);
+            if (robot.getFleet() != null) {
+                liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "robot-resumed", dto);
+            }
+            return dto;
         }
         return toDto(robot);
     }
 
+    @Transactional(readOnly = true)
     public List<RobotDto> getFleetRobots(UUID fleetId, String type, RobotStatus status, RobotLifecycle lifecycle) {
         return getFleetRobots(fleetId, type, status, lifecycle, null);
     }
 
+    @Transactional(readOnly = true)
     public List<RobotDto> getFleetRobots(UUID fleetId, String type, RobotStatus status, RobotLifecycle lifecycle, String search) {
         List<Robot> list = robotRepository.findByFleetId(fleetId);
         String normalizedSearch = normalizeSearch(search);
@@ -263,6 +316,7 @@ public class RobotService {
                 .toList();
     }
 
+    @Transactional(readOnly = true)
     public RobotDto getRobotById(UUID robotId, UUID fleetId) {
         Robot robot = robotRepository.findByIdAndFleetId(robotId, fleetId)
                 .orElseThrow(() -> new ResourceNotFoundException(ROBOT_NOT_FOUND));
@@ -519,6 +573,7 @@ public class RobotService {
         if (robot.getLocation() != null) {
             locDto = new LocationDto(robot.getLocation().getLatitude(), robot.getLocation().getLongitude());
         }
+        Parcel parcel = robot.getCurrentParcel();
 
         RobotDto.RobotDtoBuilder builder = RobotDto.builder()
                 .id(robot.getId())
@@ -534,7 +589,13 @@ public class RobotService {
                 .cargoSpaceLiters(robot.getCargoSpaceLiters())
                 .location(locDto)
                 .fleetId(robot.getFleet() != null ? robot.getFleet().getId() : null)
-                .currentParcelId(robot.getCurrentParcel() != null ? robot.getCurrentParcel().getId() : null);
+                .currentParcelId(parcel != null ? parcel.getId() : null)
+                .currentParcelTrackingCode(parcel != null ? parcel.getTrackingCode() : null)
+                .currentParcelStatus(parcel != null ? parcel.getStatus() : null)
+                .currentParcelEta(parcel != null ? parcel.getEta() : null)
+                .returningToBase(Boolean.TRUE.equals(robot.getReturningToBase()))
+                .pausedAt(robot.getPausedAt())
+                .lastTelemetryAt(robot.getLastTelemetryAt());
 
         if (robot instanceof Refrigerated refrig) {
             builder.robotType(TYPE_REFRIGERATED)

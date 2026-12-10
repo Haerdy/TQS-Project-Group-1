@@ -5,6 +5,8 @@ import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleLogDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotMalfunctionRequestDto;
+import com.tahelaev.tahelaev.dto.RobotRecallRequestDto;
+import com.tahelaev.tahelaev.dto.RobotRecallResponseDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
@@ -22,6 +24,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -36,6 +39,7 @@ public class RobotController {
 
     private final RobotService robotService;
     private final DispatchService dispatchService;
+    private final TenantAccessGuard tenantAccessGuard = new TenantAccessGuard();
 
     @PostMapping
     public ResponseEntity<RobotDto> registerRobot(@Valid @RequestBody RobotCreateRequestDto request) {
@@ -49,12 +53,20 @@ public class RobotController {
             @RequestParam(required = false) String type,
             @RequestParam(required = false) RobotStatus status,
             @RequestParam(required = false) RobotLifecycle lifecycle,
-            @RequestParam(required = false) String search) {
+            @RequestParam(required = false) String search,
+            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
+            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
+        tenantAccessGuard.checkReadAccess(fleetId, callerFleetId, callerRole);
         return ResponseEntity.ok(robotService.getFleetRobots(fleetId, type, status, lifecycle, search));
     }
 
     @GetMapping("/fleet/{fleetId}/{robotId}")
-    public ResponseEntity<RobotDto> getRobotById(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+    public ResponseEntity<RobotDto> getRobotById(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
+            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
+        tenantAccessGuard.checkReadAccess(fleetId, callerFleetId, callerRole);
         return ResponseEntity.ok(robotService.getRobotById(robotId, fleetId));
     }
 
@@ -102,13 +114,34 @@ public class RobotController {
     }
 
     @PostMapping("/fleet/{fleetId}/{robotId}/pause")
-    public ResponseEntity<RobotDto> pauseRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+    public ResponseEntity<RobotDto> pauseRobot(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
+            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
+        tenantAccessGuard.checkWriteAccess(fleetId, callerFleetId, callerRole);
         return ResponseEntity.ok(robotService.pauseRobot(robotId, fleetId));
     }
 
     @PostMapping("/fleet/{fleetId}/{robotId}/resume")
-    public ResponseEntity<RobotDto> resumeRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+    public ResponseEntity<RobotDto> resumeRobot(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
+            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
+        tenantAccessGuard.checkWriteAccess(fleetId, callerFleetId, callerRole);
         return ResponseEntity.ok(robotService.resumeRobot(robotId, fleetId));
+    }
+
+    @PostMapping("/fleet/{fleetId}/{robotId}/recall")
+    public ResponseEntity<RobotRecallResponseDto> recallRobot(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @Valid @RequestBody RobotRecallRequestDto request,
+            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
+            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
+        tenantAccessGuard.checkWriteAccess(fleetId, callerFleetId, callerRole);
+        return ResponseEntity.ok(dispatchService.recallRobotWithDetails(robotId, fleetId, request));
     }
 
     @PostMapping("/{id}/malfunction")

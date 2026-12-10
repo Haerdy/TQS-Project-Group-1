@@ -10,10 +10,13 @@ import com.tahelaev.tahelaev.domain.SystemAdmin;
 import com.tahelaev.tahelaev.dto.DispatchOverrideLogDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
+import com.tahelaev.tahelaev.dto.RobotRecallRequestDto;
+import com.tahelaev.tahelaev.dto.RobotRecallResponseDto;
 import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.exception.BadRequestException;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.AlertRepository;
@@ -41,6 +44,7 @@ public class DispatchService {
     static final BigDecimal RESERVE_BATTERY = BigDecimal.TEN;
     static final String NO_ROBOTS_AVAILABLE_MESSAGE = "No robots available";
     static final String DEFAULT_MALFUNCTION_REASON = "Robot malfunction during delivery";
+    public static final String DEFAULT_RECALL_REASON = "Recalled by System Admin";
     private static final double EARTH_RADIUS_KM = 6371.0;
 
     private final RobotRepository robotRepository;
@@ -51,6 +55,7 @@ public class DispatchService {
     private final SystemAdminRepository systemAdminRepository;
     private final DispatchOverrideLogRepository dispatchOverrideLogRepository;
     private final RobotService robotService;
+    private final FleetLiveUpdatePublisher liveUpdatePublisher;
 
     /**
      * Attempts to automatically match and assign a created order to the best eligible robot (US09, BR1-BR4).
@@ -136,6 +141,64 @@ public class DispatchService {
         handleRobotMalfunction(robotId, reason);
     }
 
+    /**
+     * Hospital-scoped recall for US11 live fleet controls (BR10, BR12).
+     * Delegates order requeue/fail behavior to {@link #recallRobot(UUID, String)} and enriches the live response DTO.
+     */
+    @Transactional
+    public RobotRecallResponseDto recallRobotWithDetails(UUID robotId, UUID fleetId, RobotRecallRequestDto request) {
+        if (request == null || !Boolean.TRUE.equals(request.getConfirmed())) {
+            throw new BadRequestException("Recall must be confirmed");
+        }
+
+        Robot robot = robotRepository.findByIdAndFleetId(robotId, fleetId)
+                .orElseThrow(() -> new ResourceNotFoundException("Robot not found"));
+
+        if (robot.getLifecycle() != RobotLifecycle.ACTIVE) {
+            throw new BusinessRuleViolationException("Only an Active robot can be recalled");
+        }
+        if (robot.getStatus() != RobotStatus.EN_ROUTE && robot.getStatus() != RobotStatus.PAUSED) {
+            throw new BusinessRuleViolationException("Only an En route or Paused robot can be recalled to base");
+        }
+
+        String effectiveReason = (request.getReason() != null && !request.getReason().isBlank())
+                ? request.getReason().trim()
+                : DEFAULT_RECALL_REASON;
+
+        Parcel affectedParcel = robot.getCurrentParcel();
+        Long affectedParcelId = affectedParcel != null ? affectedParcel.getId() : null;
+
+        recallRobot(robotId, effectiveReason);
+
+        Robot recalledRobot = robotRepository.findByIdAndFleetId(robotId, fleetId)
+                .orElse(robot);
+        recalledRobot.setPausedAt(null);
+        recalledRobot.setReturningToBase(true);
+        recalledRobot.setStatus(RobotStatus.EN_ROUTE);
+        Robot savedRobot = robotRepository.save(recalledRobot);
+
+        Parcel updatedParcel = affectedParcelId != null
+                ? parcelRepository.findById(affectedParcelId).orElse(affectedParcel)
+                : affectedParcel;
+        if (updatedParcel != null && updatedParcel.getStatus() == ParcelStatus.CREATED && updatedParcel.getEta() != null) {
+            updatedParcel.setEta(null);
+            updatedParcel = parcelRepository.save(updatedParcel);
+        }
+
+        String orderOutcome = describeRecallOrderOutcome(updatedParcel, effectiveReason);
+        RobotRecallResponseDto response = RobotRecallResponseDto.builder()
+                .robot(robotService.toDto(savedRobot))
+                .affectedParcelId(updatedParcel != null ? updatedParcel.getId() : null)
+                .affectedParcelTrackingCode(updatedParcel != null ? updatedParcel.getTrackingCode() : null)
+                .affectedParcelStatus(updatedParcel != null ? updatedParcel.getStatus() : null)
+                .failureReason(updatedParcel != null ? updatedParcel.getFailureReason() : null)
+                .orderOutcome(orderOutcome)
+                .build();
+
+        liveUpdatePublisher.publishEvent(fleetId, "robot-recalled", response);
+        return response;
+    }
+
     @Transactional
     public void manualReassign(Long parcelId, UUID newRobotId, String note) {
         manualReassignAndGetDto(parcelId, newRobotId, note, null);
@@ -218,6 +281,22 @@ public class DispatchService {
         return dispatchOverrideLogRepository.findByParcelIdOrderByCreatedAtDesc(parcelId).stream()
                 .map(this::toOverrideLogDto)
                 .toList();
+    }
+
+    private String describeRecallOrderOutcome(Parcel parcel, String failureReason) {
+        if (parcel == null) {
+            return "No active order affected";
+        }
+        if (parcel.getStatus() == ParcelStatus.CREATED) {
+            return "Order requeued with original priority and creation time";
+        }
+        if (parcel.getStatus() == ParcelStatus.ASSIGNED) {
+            return "Order requeued and reassigned to next eligible robot";
+        }
+        if (parcel.getStatus() == ParcelStatus.FAILED) {
+            return "Order marked as Failed: " + (parcel.getFailureReason() != null ? parcel.getFailureReason() : failureReason);
+        }
+        return "Order detached from robot";
     }
 
     private SystemAdmin resolveFleetSystemAdmin(UUID fleetId, UUID systemAdminId) {

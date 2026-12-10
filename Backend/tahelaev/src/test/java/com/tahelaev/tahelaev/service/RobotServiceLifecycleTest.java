@@ -17,20 +17,22 @@ import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
-import com.tahelaev.tahelaev.service.AlertService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.ArgumentCaptor;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional; //
 import java.util.UUID;
@@ -60,12 +62,26 @@ class RobotServiceLifecycleTest {
     @Mock
     private RobotLifecycleLogRepository robotLifecycleLogRepository;
 
-    @InjectMocks
+    @Mock
+    private ParcelRepository parcelRepository;
+
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
+
     private RobotService robotService;
 
     @BeforeEach
-    void setLifecycleLogRepository() {
-        robotService.setRobotLifecycleLogRepository(robotLifecycleLogRepository);
+    void setUp() {
+        Clock fixedClock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
+        robotService = new RobotService(
+                robotRepository,
+                fleetRepository,
+                alertService,
+                robotLifecycleLogRepository,
+                parcelRepository,
+                liveUpdatePublisher,
+                fixedClock
+        );
     }
 
     @ParameterizedTest
