@@ -2,11 +2,14 @@ package com.tahelaev.tahelaev.controller;
 
 import com.tahelaev.tahelaev.dto.RobotCreateRequestDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
+import com.tahelaev.tahelaev.dto.RobotLifecycleLogDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
+import com.tahelaev.tahelaev.dto.RobotMalfunctionRequestDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.RobotService;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
@@ -32,6 +35,7 @@ import java.util.UUID;
 public class RobotController {
 
     private final RobotService robotService;
+    private final DispatchService dispatchService;
 
     @PostMapping
     public ResponseEntity<RobotDto> registerRobot(@Valid @RequestBody RobotCreateRequestDto request) {
@@ -62,11 +66,26 @@ public class RobotController {
         return ResponseEntity.ok(robotService.updateRobot(robotId, fleetId, request));
     }
 
-    @PatchMapping("/{id}/lifecycle")
+    @PatchMapping("/fleet/{fleetId}/{robotId}/lifecycle")
     public ResponseEntity<RobotDto> updateLifecycle(
-            @PathVariable UUID id,
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
             @Valid @RequestBody RobotLifecycleUpdateDto request) {
-        return ResponseEntity.ok(robotService.updateLifecycle(id, request));
+        return ResponseEntity.ok(robotService.updateLifecycle(robotId, fleetId, request));
+    }
+
+    @GetMapping("/fleet/{fleetId}/{robotId}/lifecycle/allowed-transitions")
+    public ResponseEntity<List<RobotLifecycle>> getAllowedLifecycleTransitions(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.getAllowedLifecycleTransitions(robotId, fleetId));
+    }
+
+    @GetMapping("/fleet/{fleetId}/{robotId}/lifecycle/history")
+    public ResponseEntity<List<RobotLifecycleLogDto>> getLifecycleHistory(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.getLifecycleHistory(robotId, fleetId));
     }
 
     @DeleteMapping("/fleet/{fleetId}/{robotId}")
@@ -82,13 +101,21 @@ public class RobotController {
         return ResponseEntity.ok(robotService.updateTelemetry(id, telemetry));
     }
 
-    @PostMapping("/{id}/pause")
-    public ResponseEntity<RobotDto> pauseRobot(@PathVariable UUID id) {
-        return ResponseEntity.ok(robotService.pauseRobot(id));
+    @PostMapping("/fleet/{fleetId}/{robotId}/pause")
+    public ResponseEntity<RobotDto> pauseRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.pauseRobot(robotId, fleetId));
     }
 
-    @PostMapping("/{id}/resume")
-    public ResponseEntity<RobotDto> resumeRobot(@PathVariable UUID id) {
-        return ResponseEntity.ok(robotService.resumeRobot(id));
+    @PostMapping("/fleet/{fleetId}/{robotId}/resume")
+    public ResponseEntity<RobotDto> resumeRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.resumeRobot(robotId, fleetId));
+    }
+
+    @PostMapping("/{id}/malfunction")
+    public ResponseEntity<RobotDto> reportMalfunction(
+            @PathVariable UUID id,
+            @RequestBody(required = false) RobotMalfunctionRequestDto request) {
+        String reason = request != null ? request.getReason() : null;
+        return ResponseEntity.ok(dispatchService.reportRobotMalfunction(id, reason));
     }
 }

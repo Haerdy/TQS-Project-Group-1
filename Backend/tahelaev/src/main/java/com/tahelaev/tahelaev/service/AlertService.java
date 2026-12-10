@@ -31,12 +31,12 @@ public class AlertService {
     @Transactional
     public Alert createAlert(UUID fleetId, UUID robotId, AlertType type, String message, float value) {
         Fleet fleet = fleetRepository.findById(fleetId)
-                .orElseThrow(() -> new ResourceNotFoundException("Fleet not found with id: " + fleetId));
+                .orElseThrow(() -> new ResourceNotFoundException("Fleet not found: " + fleetId));
 
         Robot robot = null;
         if (robotId != null) {
             robot = robotRepository.findById(robotId)
-                    .orElseThrow(() -> new ResourceNotFoundException("Robot not found with id: " + robotId));
+                    .orElseThrow(() -> new ResourceNotFoundException("Robot not found: " + robotId));
         }
 
         Alert alert = Alert.builder()

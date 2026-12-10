@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import lombok.AllArgsConstructor;
@@ -25,13 +26,17 @@ public class ParcelDto {
     private Float storageTemperature;
     private String deliveryAddress;
     private ParcelStatus status;
+    private String statusMessage;
     private LocalDateTime createdAt;
     private LocalDateTime pickupDeadline;
     private String pickupAddress;
+    @JsonProperty("isUrgent")
     private boolean isUrgent;
+    private String failureReason;
     private DeliveryCostDto deliveryCost;
     private UUID endUserId;
     private UUID robotId;
     private UUID fleetId;
     private List<ItemDto> items;
+    private List<ParcelStatusChangeDto> statusHistory;
 }

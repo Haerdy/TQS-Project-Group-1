@@ -17,6 +17,7 @@ import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -53,6 +54,9 @@ class SimulationServiceTest {
     @Mock
     private AlertService alertService;
 
+    @Mock
+    private DispatchService dispatchService;
+
     private RobotService robotService;
     private SimulationService simulationService;
 
@@ -62,9 +66,14 @@ class SimulationServiceTest {
     @BeforeEach
     void setUp() {
         robotService = new RobotService(robotRepository, fleetRepository, alertService);
-        simulationService = new SimulationService(robotRepository, robotService, alertService);
+        simulationService = new SimulationService(robotRepository, robotService, alertService, dispatchService);
         fleetAlphaId = UUID.randomUUID();
         fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").build();
+    }
+
+    @AfterEach
+    void stopSimulation() {
+        simulationService.stop();
     }
 
     // US05 Scenario 1: A robot follows its route and reports its position (<= 2s tick interval)
@@ -148,11 +157,12 @@ class SimulationServiceTest {
         assertTrue(afterTrip.getBattery() < 80.0f);
         assertEquals(70.0f, afterTrip.getBattery(), 0.01f);
 
-        // Also verify direct telemetry mileageDeltaKm triggers BR2 drain
+        // Telemetry updates mileage, while simulation ticks apply distance-based battery drain.
         RobotDto afterTelemetry = robotService.updateTelemetry(robotId, RobotTelemetryDto.builder()
                 .mileageDeltaKm(2.0f)
                 .build());
-        assertEquals(60.0f, afterTelemetry.getBattery(), 0.01f);
+        assertEquals(4.0f, afterTelemetry.getMileageKm(), 0.01f);
+        assertEquals(70.0f, afterTelemetry.getBattery(), 0.01f);
     }
 
     // US05 Scenario 3 (@BR8): Idle robot with 19% battery goes to Charging, then returns to Idle at 100%
@@ -187,12 +197,12 @@ class SimulationServiceTest {
     // US05 Scenario 4 (@BR9): Refrigerated temperature boundaries 1.9, 2.0, 8.0, 8.1 °C
     @ParameterizedTest
     @CsvSource({
-            "1.9, out of range, true",
-            "2.0, in range, false",
-            "8.0, in range, false",
-            "8.1, out of range, true"
+            "1.9, true",
+            "2.0, false",
+            "8.0, false",
+            "8.1, true"
     })
-    void refrigeratedTemperature_checkedAgainstSafeRange(float temp, String expectedState, boolean expectedOutOfRange) {
+    void refrigeratedTemperature_checkedAgainstSafeRange(float temp, boolean expectedOutOfRange) {
         UUID robotId = UUID.randomUUID();
         Refrigerated r1 = Refrigerated.builder()
                 .id(robotId).name("R-01").fleet(fleetAlpha)
@@ -207,8 +217,7 @@ class SimulationServiceTest {
         RobotDto result = simulationService.reportSimulatedTemperature(robotId, temp);
 
         assertEquals(temp, result.getCurrentTempC());
-        assertEquals(expectedState, result.getTemperatureState());
-        assertEquals(expectedOutOfRange, result.getTemperatureOutOfRange());
+        assertEquals(expectedOutOfRange, !RobotService.isTemperatureInSafeRange(temp));
 
         if (expectedOutOfRange) {
             verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), eq(temp));
@@ -251,7 +260,8 @@ class SimulationServiceTest {
         assertNotNull(event.getTimestamp());
         assertEquals(robotId, event.getRobotId());
         assertEquals("R-02", event.getRobotName());
-        verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.ROBOT_FAILURE), any(), eq(0.0f));
+        verify(dispatchService).handleRobotMalfunction(robotId, "Motor stall");
+        verify(alertService, never()).createAlert(any(), any(), eq(AlertType.ROBOT_FAILURE), any(), anyFloat());
 
         // Subsequent ticks must not change position or status
         SimulationTickResultDto afterMalfunction = simulationService.advanceTicks(5);
@@ -300,7 +310,7 @@ class SimulationServiceTest {
         List<Robot> run2Fleet = createDeterministicFleet(id1, id2);
 
         // Run 1
-        SimulationService sim1 = new SimulationService(robotRepository, robotService, alertService);
+        SimulationService sim1 = new SimulationService(robotRepository, robotService, alertService, dispatchService);
         when(robotRepository.findAll()).thenReturn(run1Fleet);
         when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -310,9 +320,10 @@ class SimulationServiceTest {
                 .build());
         SimulationTickResultDto result1 = sim1.advanceTicks(100);
         List<MalfunctionEventDto> malfunctions1 = sim1.getMalfunctionHistory();
+        sim1.stop();
 
         // Run 2 with identical seed and identical initial fleet
-        SimulationService sim2 = new SimulationService(robotRepository, robotService, alertService);
+        SimulationService sim2 = new SimulationService(robotRepository, robotService, alertService, dispatchService);
         when(robotRepository.findAll()).thenReturn(run2Fleet);
 
         sim2.start(SimulationStartRequestDto.builder()
@@ -321,6 +332,7 @@ class SimulationServiceTest {
                 .build());
         SimulationTickResultDto result2 = sim2.advanceTicks(100);
         List<MalfunctionEventDto> malfunctions2 = sim2.getMalfunctionHistory();
+        sim2.stop();
 
         assertEquals(result1.getTickNumber(), result2.getTickNumber());
         assertEquals(result1.getRobots().size(), result2.getRobots().size());

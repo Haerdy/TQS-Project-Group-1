@@ -1,0 +1,208 @@
+import { useEffect, useMemo, useState } from 'react';
+import { api } from '../api';
+import { CATALOGUE, FLEETS } from '../seed';
+import { Alert, Card, euro } from '../components/ui';
+
+/** US06 (build and confirm an order) + US07 (itemized price preview). */
+export default function NewOrder({ user, onCreated }) {
+  const fleet = FLEETS.find((f) => f.id === user.fleetId);
+  const [cart, setCart] = useState({}); // name -> quantity
+  const [pickup, setPickup] = useState(fleet?.pickup ?? '');
+  const [destination, setDestination] = useState(user.address ?? '');
+  const [distanceKm, setDistanceKm] = useState(2);
+  const [urgent, setUrgent] = useState(false);
+  const [search, setSearch] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [previewError, setPreviewError] = useState(null);
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const items = useMemo(
+    () =>
+      Object.entries(cart)
+        .filter(([, q]) => q > 0)
+        .map(([name, quantity]) => ({ ...CATALOGUE.find((c) => c.name === name), quantity })),
+    [cart]
+  );
+  const weight = items.reduce((s, i) => s + i.weight * i.quantity, 0);
+  const needsCold = items.some((i) => i.isTempSensitive);
+
+  // The preview follows the cart (US07): recalculate whenever it changes.
+  useEffect(() => {
+    if (!items.length || !(distanceKm > 0)) {
+      setPreview(null);
+      setPreviewError(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      api
+        .previewPrice({ fleetId: user.fleetId, distanceKm: Number(distanceKm), items })
+        .then((p) => {
+          setPreview(p);
+          setPreviewError(null);
+        })
+        .catch((e) => {
+          setPreview(null);
+          setPreviewError(e.message);
+        });
+    }, 250);
+    return () => clearTimeout(t);
+  }, [items, distanceKm, user.fleetId]);
+
+  const change = (name, delta) =>
+    setCart((c) => ({ ...c, [name]: Math.max(0, (c[name] || 0) + delta) }));
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try {
+      const order = await api.createOrder({
+        endUserId: user.id,
+        fleetId: user.fleetId,
+        pickupAddress: pickup,
+        deliveryAddress: destination,
+        distanceKm: Number(distanceKm),
+        isUrgent: urgent,
+        items,
+      });
+      setCart({});
+      onCreated(order);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const shown = CATALOGUE.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
+
+  return (
+    <div className="grid-2">
+      <Card
+        title="Medicines"
+        actions={
+          <input
+            className="input search"
+            placeholder="Search…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        }
+      >
+        <ul className="catalogue">
+          {shown.map((m) => (
+            <li key={m.name}>
+              <div>
+                <div className="med-name">
+                  {m.name} {m.isTempSensitive && <span className="chip chip-cold">❄ Cold chain</span>}
+                </div>
+                <div className="muted small">
+                  {euro(m.value)} · {m.weight} kg
+                </div>
+              </div>
+              <div className="stepper">
+                <button type="button" onClick={() => change(m.name, -1)} disabled={!cart[m.name]} aria-label={`Remove ${m.name}`}>
+                  −
+                </button>
+                <span>{cart[m.name] || 0}</span>
+                <button type="button" onClick={() => change(m.name, 1)} aria-label={`Add ${m.name}`}>
+                  +
+                </button>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Card>
+
+      <form onSubmit={submit} className="stack">
+        <Card title="Delivery">
+          <label className="field">
+            <span>Pickup</span>
+            <input className="input" value={pickup} onChange={(e) => setPickup(e.target.value)} required />
+          </label>
+          <label className="field">
+            <span>Destination</span>
+            <input className="input" value={destination} onChange={(e) => setDestination(e.target.value)} />
+          </label>
+          <div className="row">
+            <label className="field">
+              <span>Route distance (km)</span>
+              <input
+                className="input"
+                type="number"
+                min="0.1"
+                step="0.1"
+                value={distanceKm}
+                onChange={(e) => setDistanceKm(e.target.value)}
+              />
+            </label>
+            <label className="field">
+              <span>Priority</span>
+              <div className="segmented">
+                <button type="button" className={!urgent ? 'on' : ''} onClick={() => setUrgent(false)}>
+                  Normal
+                </button>
+                <button type="button" className={urgent ? 'on urgent' : ''} onClick={() => setUrgent(true)}>
+                  Urgent
+                </button>
+              </div>
+            </label>
+          </div>
+        </Card>
+
+        <Card title="Summary">
+          {needsCold && <Alert kind="info">❄ Refrigerated transport required</Alert>}
+          {!items.length ? (
+            <p className="empty">Your cart is empty. Add at least one medicine.</p>
+          ) : (
+            <>
+              <ul className="lines">
+                {items.map((i) => (
+                  <li key={i.name}>
+                    <span>
+                      {i.quantity}× {i.name}
+                    </span>
+                    <span>{euro(i.value * i.quantity)}</span>
+                  </li>
+                ))}
+              </ul>
+              <div className="muted small">Total weight: {weight.toFixed(2)} kg</div>
+            </>
+          )}
+          {preview && (
+            <ul className="lines breakdown">
+              <li>
+                <span>Medicines</span>
+                <span>{euro(preview.medicinesTotal)}</span>
+              </li>
+              <li>
+                <span>
+                  Transport ({preview.distanceKm} km × {euro(preview.appliedKmRate)}/km)
+                </span>
+                <span>{euro(preview.transportCost)}</span>
+              </li>
+              <li>
+                <span>Hospital fee</span>
+                <span>{euro(preview.hospitalFee)}</span>
+              </li>
+              <li>
+                <span>Platform fee</span>
+                <span>{euro(preview.platformFee)}</span>
+              </li>
+              <li className="total">
+                <span>Total</span>
+                <span>{euro(preview.total)}</span>
+              </li>
+            </ul>
+          )}
+          <Alert kind="warn">{previewError && `Price preview: ${previewError}`}</Alert>
+          <Alert onClose={() => setError(null)}>{error}</Alert>
+          <button className="btn btn-primary btn-block" disabled={!items.length || submitting}>
+            {submitting ? 'Confirming…' : preview ? `Confirm order · ${euro(preview.total)}` : 'Confirm order'}
+          </button>
+        </Card>
+      </form>
+    </div>
+  );
+}

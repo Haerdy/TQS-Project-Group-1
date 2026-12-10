@@ -35,6 +35,4 @@ public class RobotDto {
     private Float maxTempC;
     private Float targetTempC;
     private Float currentTempC;
-    private Boolean temperatureOutOfRange;
-    private String temperatureState;
 }

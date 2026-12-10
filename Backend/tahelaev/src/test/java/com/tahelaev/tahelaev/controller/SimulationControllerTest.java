@@ -76,8 +76,6 @@ class SimulationControllerTest {
                 .status(RobotStatus.EN_ROUTE)
                 .battery(75.0f)
                 .currentTempC(4.0f)
-                .temperatureOutOfRange(false)
-                .temperatureState("in range")
                 .build();
 
         when(simulationService.advanceTicks(5)).thenReturn(SimulationTickResultDto.builder()
@@ -89,7 +87,7 @@ class SimulationControllerTest {
         mockMvc.perform(post("/api/simulation/tick").param("count", "5"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.tickNumber").value(5))
-                .andExpect(jsonPath("$.robots[0].temperatureState").value("in range"));
+                .andExpect(jsonPath("$.robots[0].currentTempC").value(4.0));
     }
 
     @Test

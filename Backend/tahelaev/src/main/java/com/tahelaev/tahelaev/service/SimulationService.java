@@ -41,6 +41,8 @@ public class SimulationService {
     public static final double DEFAULT_DISTANCE_STEP_KM = 0.25;
     public static final float CHARGE_STEP_PER_TICK = 10.0f;
     public static final double DEFAULT_MALFUNCTION_PROBABILITY = 0.01;
+    private static final float LOW_BATTERY_THRESHOLD = 20.0f;
+    private static final float BATTERY_DRAIN_PER_KM = 5.0f;
     private static final double DEFAULT_LAT = 40.6300;
     private static final double DEFAULT_LON = -8.6500;
     private static final double KM_PER_DEGREE_LAT = 111.0;
@@ -48,6 +50,7 @@ public class SimulationService {
     private final RobotRepository robotRepository;
     private final RobotService robotService;
     private final AlertService alertService;
+    private final DispatchService dispatchService;
 
     @Value("${tahelaev.simulation.tick-ms:2000}")
     private long tickIntervalMs = 2000L;
@@ -210,7 +213,7 @@ public class SimulationService {
                 if (charged >= 100.0f) {
                     robot.setStatus(RobotStatus.IDLE);
                 }
-            } else if (robot.getStatus() == RobotStatus.IDLE && getBatterySafe(robot) < RobotService.LOW_BATTERY_THRESHOLD) {
+            } else if (robot.getStatus() == RobotStatus.IDLE && getBatterySafe(robot) < LOW_BATTERY_THRESHOLD) {
                 raiseAlertSafe(robot, AlertType.LOW_BATTERY,
                         String.format("Low battery: %s (%.0f %%)", robot.getName(), getBatterySafe(robot)),
                         getBatterySafe(robot));
@@ -335,17 +338,17 @@ public class SimulationService {
         float currentMileage = robot.getMileageKm() != null ? robot.getMileageKm() : 0.0f;
         robot.setMileageKm(currentMileage + (float) stepKm);
 
-        float drainedBattery = Math.max(0.0f, getBatterySafe(robot) - (float) (stepKm * RobotService.BATTERY_DRAIN_PER_KM));
+        float drainedBattery = Math.max(0.0f, getBatterySafe(robot) - (float) (stepKm * BATTERY_DRAIN_PER_KM));
         robot.setBattery(round2(drainedBattery));
 
-        if (robot.getBattery() < RobotService.LOW_BATTERY_THRESHOLD) {
+        if (robot.getBattery() < LOW_BATTERY_THRESHOLD) {
             raiseAlertSafe(robot, AlertType.LOW_BATTERY,
                     String.format("Low battery: %s (%.0f %%)", robot.getName(), robot.getBattery()),
                     robot.getBattery());
         }
 
         if (plan != null && plan.arrived) {
-            robot.setStatus(robot.getBattery() < RobotService.LOW_BATTERY_THRESHOLD
+            robot.setStatus(robot.getBattery() < LOW_BATTERY_THRESHOLD
                     ? RobotStatus.CHARGING
                     : RobotStatus.IDLE);
         }
@@ -370,10 +373,9 @@ public class SimulationService {
     private MalfunctionEventDto applyMalfunction(Robot robot, String reason) {
         robot.setStatus(RobotStatus.OFFLINE);
         activeRoutes.remove(robot.getId());
+        dispatchService.handleRobotMalfunction(robot.getId(), reason);
 
         LocalDateTime now = LocalDateTime.now();
-        String message = String.format("Robot failure: %s (%s)", robot.getName(), reason);
-        raiseAlertSafe(robot, AlertType.ROBOT_FAILURE, message, 0.0f);
 
         MalfunctionEventDto event = MalfunctionEventDto.builder()
                 .robotId(robot.getId())
