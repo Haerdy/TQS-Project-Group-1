@@ -208,7 +208,6 @@ public class ReassignOrdersSteps {
     }
 
     @Then("order {string} is reassigned to robot {string}")
-    @And("order {string} is assigned to robot {string}")
     public void orderIsAssignedToRobot(String orderCode, String robotName) {
         Parcel persisted = parcelRepository.findById(parcels.get(orderCode).getId()).orElseThrow();
         Robot expected = robots.get(robotName);

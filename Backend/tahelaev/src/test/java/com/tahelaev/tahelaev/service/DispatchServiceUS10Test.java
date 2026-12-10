@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev.service;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import com.tahelaev.tahelaev.domain.Alert;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.DispatchOverrideLog;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -19,6 +20,7 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
@@ -59,6 +61,9 @@ class DispatchServiceUS10Test {
     private ParcelRepository parcelRepository;
 
     @Mock
+    private AlertRepository alertRepository;
+
+    @Mock
     private RobotRepository robotRepository;
 
     @Mock
@@ -71,10 +76,10 @@ class DispatchServiceUS10Test {
     private AlertService alertService;
 
     @Spy
-    private ParcelService parcelService = new ParcelService(null, null, null, null, null);
+    private ParcelService parcelService = new ParcelService(null, null, null, null, null, null, event -> { });
 
     @Spy
-    private RobotService robotService = new RobotService();
+    private RobotService robotService = new RobotService(null, null, null);
 
     @InjectMocks
     private DispatchService dispatchService;
@@ -194,12 +199,10 @@ class DispatchServiceUS10Test {
                 eq(AlertType.ROBOT_FAILURE),
                 eq("Robot failure: R-01"),
                 eq(0.0f));
-        verify(alertService).createAlert(
-                eq(fleetId),
-                eq(null),
-                eq(AlertType.NO_ROBOTS_AVAILABLE),
-                eq("No robots available for order O-100"),
-                eq(0.0f));
+        ArgumentCaptor<Alert> alertCaptor = ArgumentCaptor.forClass(Alert.class);
+        verify(alertRepository).save(alertCaptor.capture());
+        assertEquals(AlertType.NO_ROBOTS_AVAILABLE, alertCaptor.getValue().getType());
+        assertEquals("No robots available", alertCaptor.getValue().getMessage());
     }
 
     @Test

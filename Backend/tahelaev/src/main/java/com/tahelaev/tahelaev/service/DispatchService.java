@@ -1,6 +1,8 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.domain.Alert;
 import com.tahelaev.tahelaev.domain.DispatchOverrideLog;
+import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
@@ -14,6 +16,7 @@ import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
@@ -22,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.Comparator;
 import java.util.List;
@@ -32,74 +36,55 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class DispatchService {
 
-    static final float MIN_BATTERY_LEVEL = 20.0f;
-    static final float RESERVE_BATTERY_LEVEL = 10.0f;
-    static final float BATTERY_DRAIN_PER_KM = 5.0f;
+    static final double MIN_BOOKING_BATTERY = 20.0;
+    static final BigDecimal BATTERY_DRAIN_PER_KM = BigDecimal.valueOf(5);
+    static final BigDecimal RESERVE_BATTERY = BigDecimal.TEN;
+    static final String NO_ROBOTS_AVAILABLE_MESSAGE = "No robots available";
     static final String DEFAULT_MALFUNCTION_REASON = "Robot malfunction during delivery";
+    private static final double EARTH_RADIUS_KM = 6371.0;
 
-    private final ParcelRepository parcelRepository;
     private final RobotRepository robotRepository;
-    private final SystemAdminRepository systemAdminRepository;
-    private final DispatchOverrideLogRepository dispatchOverrideLogRepository;
+    private final ParcelRepository parcelRepository;
+    private final AlertRepository alertRepository;
     private final AlertService alertService;
     private final ParcelService parcelService;
+    private final SystemAdminRepository systemAdminRepository;
+    private final DispatchOverrideLogRepository dispatchOverrideLogRepository;
     private final RobotService robotService;
 
     /**
-     * Attempts to assign a CREATED order to the best eligible ACTIVE/IDLE robot in the same fleet.
+     * Attempts to automatically match and assign a created order to the best eligible robot (US09, BR1-BR4).
+     * If no robot is eligible, the order stays CREATED and a NO_ROBOTS_AVAILABLE alert is raised.
      */
     @Transactional
     public boolean dispatchOrder(Parcel parcel) {
-        if (parcel == null || parcel.getFleet() == null || parcel.getStatus() != ParcelStatus.CREATED) {
-            return false;
-        }
-
-        UUID fleetId = parcel.getFleet().getId();
-        List<Robot> candidates = robotRepository.findByFleetIdAndLifecycleAndStatus(
-                fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE);
-
-        // Parcel currently stores pickupAddress as text without coordinates, so distance to pickup
-        // cannot be computed yet; tie-break deterministically by highest battery then robot name.
-        Optional<Robot> selectedRobot = candidates.stream()
-                .filter(robot -> isRobotEligible(robot, parcel))
-                .max(Comparator
-                        .comparing((Robot r) -> r.getBattery() != null ? r.getBattery() : 0.0f)
-                        .thenComparing(Robot::getName, Comparator.reverseOrder()));
-
-        if (selectedRobot.isPresent()) {
-            assignParcelToRobot(parcel, selectedRobot.get());
-            return true;
-        }
-
-        parcel.setRobot(null);
-        parcelService.changeStatus(parcel, ParcelStatus.CREATED);
-        parcelRepository.save(parcel);
-        alertService.createAlert(
-                fleetId,
-                null,
-                AlertType.NO_ROBOTS_AVAILABLE,
-                "No robots available for order " + parcel.getTrackingCode(),
-                0.0f);
-        return false;
+        return tryDispatch(parcel, true);
     }
 
     /**
-     * Dispatches waiting CREATED orders in BR11 order (urgent first, then oldest createdAt).
+     * Dispatches an existing parcel by ID.
      */
     @Transactional
-    public void processWaitingOrders(UUID fleetId) {
-        List<Parcel> waitingParcels = parcelRepository
-                .findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(fleetId, ParcelStatus.CREATED);
-        for (Parcel waitingParcel : waitingParcels) {
-            dispatchOrder(waitingParcel);
-        }
+    public Parcel dispatchParcelById(Long parcelId) {
+        Parcel parcel = parcelRepository.findById(parcelId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found"));
+        tryDispatch(parcel, true);
+        return parcel;
     }
 
     /**
-     * Handles a robot malfunction according to BR12:
-     * marks the robot OFFLINE, raises a ROBOT_FAILURE alert, requeues ASSIGNED orders preserving
-     * original priority/timestamp, or marks IN_TRANSIT orders as FAILED.
+     * Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
      */
+    @Transactional
+    public List<Parcel> processWaitingOrders(UUID fleetId) {
+        List<Parcel> waitingOrders = parcelRepository
+                .findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(fleetId, ParcelStatus.CREATED);
+        for (Parcel parcel : waitingOrders) {
+            tryDispatch(parcel, false);
+        }
+        return waitingOrders;
+    }
+
     @Transactional
     public void handleRobotMalfunction(UUID robotId, String reason) {
         Robot robot = robotRepository.findById(robotId)
@@ -121,16 +106,14 @@ public class DispatchService {
 
         robot.setCurrentParcel(null);
         robot.setCurWeight(0.0f);
-
         if (currentParcel.getStatus() == ParcelStatus.ASSIGNED) {
-            // Requeue preserving original isUrgent and createdAt (BR12 / US10 Scenario 1)
             currentParcel.setRobot(null);
             parcelService.changeStatus(currentParcel, ParcelStatus.CREATED);
             robotRepository.save(robot);
             parcelRepository.save(currentParcel);
             dispatchOrder(currentParcel);
         } else if (currentParcel.getStatus() == ParcelStatus.IN_TRANSIT) {
-            String resolvedReason = (reason != null && !reason.isBlank()) ? reason : DEFAULT_MALFUNCTION_REASON;
+            String resolvedReason = reason != null && !reason.isBlank() ? reason : DEFAULT_MALFUNCTION_REASON;
             parcelService.changeStatus(currentParcel, ParcelStatus.FAILED);
             currentParcel.setFailureReason(resolvedReason);
             robotRepository.save(robot);
@@ -148,8 +131,9 @@ public class DispatchService {
         return robotService.toDto(updated);
     }
 
+    @Transactional
     public void recallRobot(UUID robotId, String reason) {
-        throw new UnsupportedOperationException("Not implemented yet");
+        handleRobotMalfunction(robotId, reason);
     }
 
     @Transactional
@@ -157,15 +141,10 @@ public class DispatchService {
         manualReassignAndGetDto(parcelId, newRobotId, note, null);
     }
 
-    /**
-     * Manually reassigns a CREATED or ASSIGNED order to another eligible robot in the same fleet
-     * and logs the System Admin override.
-     */
     @Transactional
     public ParcelDto manualReassignAndGetDto(Long parcelId, UUID newRobotId, String note, UUID systemAdminId) {
         Parcel parcel = parcelRepository.findById(parcelId)
                 .orElseThrow(() -> new ResourceNotFoundException("Parcel not found: " + parcelId));
-
         if (parcel.getFleet() == null) {
             throw new ResourceNotFoundException("Fleet not found for parcel: " + parcelId);
         }
@@ -181,14 +160,12 @@ public class DispatchService {
 
         Robot newRobot = robotRepository.findById(newRobotId)
                 .orElseThrow(() -> new ResourceNotFoundException("Robot not found: " + newRobotId));
-
         if (newRobot.getFleet() == null || !newRobot.getFleet().getId().equals(fleetId)) {
             throw new ResourceNotFoundException("Robot not found in this hospital fleet");
         }
         if (parcel.getRobot() != null && parcel.getRobot().getId().equals(newRobotId)) {
             throw new BusinessRuleViolationException("Order is already assigned to " + newRobot.getName());
         }
-
         validateRobotEligibility(newRobot, parcel);
 
         Robot previousRobot = parcel.getRobot();
@@ -200,7 +177,6 @@ public class DispatchService {
         }
 
         assignParcelToRobot(parcel, newRobot);
-
         DispatchOverrideLog overrideLog = DispatchOverrideLog.builder()
                 .parcel(parcel)
                 .previousRobot(previousRobot)
@@ -210,18 +186,13 @@ public class DispatchService {
                 .createdAt(LocalDateTime.now())
                 .build();
         dispatchOverrideLogRepository.save(overrideLog);
-
         return parcelService.toDto(parcel);
     }
 
-    /**
-     * Changes the urgency priority of a waiting (CREATED) order while preserving createdAt (BR11).
-     */
     @Transactional
     public ParcelDto reprioritizeOrder(Long parcelId, boolean urgent, UUID systemAdminId) {
         Parcel parcel = parcelRepository.findById(parcelId)
                 .orElseThrow(() -> new ResourceNotFoundException("Parcel not found: " + parcelId));
-
         if (parcel.getFleet() == null) {
             throw new ResourceNotFoundException("Fleet not found for parcel: " + parcelId);
         }
@@ -235,7 +206,6 @@ public class DispatchService {
         parcel.setUrgent(urgent);
         Parcel saved = parcelRepository.save(parcel);
         processWaitingOrders(saved.getFleet().getId());
-
         Parcel refreshed = parcelRepository.findById(parcelId).orElse(saved);
         return parcelService.toDto(refreshed);
     }
@@ -264,7 +234,6 @@ public class DispatchService {
             }
             return admin;
         }
-
         return systemAdminRepository.findByFleetId(fleetId)
                 .orElseThrow(() -> new ResourceNotFoundException("SystemAdmin not found for fleet: " + fleetId));
     }
@@ -273,50 +242,37 @@ public class DispatchService {
         robot.setCurrentParcel(parcel);
         robot.setCurWeight(parcel.getWeight());
         robot.setStatus(RobotStatus.EN_ROUTE);
-
         parcel.setRobot(robot);
         parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
-
         robotRepository.save(robot);
         parcelRepository.save(parcel);
     }
 
-    boolean isRobotEligible(Robot robot, Parcel parcel) {
-        return findEligibilityFailure(robot, parcel).isEmpty();
-    }
-
     private void validateRobotEligibility(Robot robot, Parcel parcel) {
-        findEligibilityFailure(robot, parcel).ifPresent(message -> {
-            throw new BusinessRuleViolationException(message);
-        });
-    }
-
-    private Optional<String> findEligibilityFailure(Robot robot, Parcel parcel) {
+        double roundTripKm = parcel.getDeliveryCost() != null
+                ? parcel.getDeliveryCost().getDistanceKm() * 2.0
+                : 0.0;
+        if (isEligible(robot, parcel, roundTripKm)) {
+            return;
+        }
+        String robotName = robot.getName();
         if (robot.getLifecycle() != RobotLifecycle.ACTIVE || robot.getStatus() != RobotStatus.IDLE) {
-            return Optional.of(robot.getName() + " is not available for dispatch");
+            throw new BusinessRuleViolationException(robotName + " is not available for dispatch");
         }
-        float battery = robot.getBattery() != null ? robot.getBattery() : 0.0f;
-        if (battery < MIN_BATTERY_LEVEL) {
-            return Optional.of(robot.getName() + " is below the minimum battery level");
+        if (robot.getBattery() == null || robot.getBattery() < MIN_BOOKING_BATTERY) {
+            throw new BusinessRuleViolationException(robotName + " is below the minimum battery level");
         }
-        float roundTripKm = estimateRoundTripKm(parcel);
-        if (battery - (roundTripKm * BATTERY_DRAIN_PER_KM) < RESERVE_BATTERY_LEVEL) {
-            return Optional.of(robot.getName() + " does not have enough battery for the round trip");
+        if (!hasEnoughBatteryForRoundTrip(robot.getBattery(), roundTripKm)) {
+            throw new BusinessRuleViolationException(robotName + " does not have enough battery for the round trip");
         }
-        if (parcel.getWeight() <= 0 || robot.getMaxWeight() == null || parcel.getWeight() > robot.getMaxWeight()) {
-            return Optional.of("Order weight exceeds " + robot.getName() + "'s payload capacity");
+        float currentWeight = robot.getCurWeight() != null ? robot.getCurWeight() : 0.0f;
+        if (parcel.getWeight() <= 0 || robot.getMaxWeight() == null
+                || currentWeight + parcel.getWeight() > robot.getMaxWeight()) {
+            throw new BusinessRuleViolationException("Order weight exceeds " + robotName + "'s payload capacity");
         }
         if (parcel.isNeedsRefrigeration() && !(robot instanceof Refrigerated)) {
-            return Optional.of(robot.getName() + " is not refrigerated");
+            throw new BusinessRuleViolationException(robotName + " is not refrigerated");
         }
-        return Optional.empty();
-    }
-
-    private float estimateRoundTripKm(Parcel parcel) {
-        if (parcel.getDeliveryCost() == null || parcel.getDeliveryCost().getDistanceKm() <= 0) {
-            return 0.0f;
-        }
-        return parcel.getDeliveryCost().getDistanceKm() * 2.0f;
     }
 
     private DispatchOverrideLogDto toOverrideLogDto(DispatchOverrideLog log) {
@@ -330,5 +286,99 @@ public class DispatchService {
                 .note(log.getNote())
                 .createdAt(log.getCreatedAt())
                 .build();
+    }
+
+    private boolean tryDispatch(Parcel parcel, boolean raiseAlertIfUnavailable) {
+        if (parcel == null || parcel.getFleet() == null || parcel.getStatus() != ParcelStatus.CREATED) {
+            return false;
+        }
+
+        UUID fleetId = parcel.getFleet().getId();
+        double roundTripKm = parcel.getDeliveryCost() != null
+                ? parcel.getDeliveryCost().getDistanceKm() * 2.0
+                : 0.0;
+
+        List<Robot> candidates = robotRepository.findByFleetIdAndLifecycleAndStatus(
+                fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE);
+
+        Optional<Robot> bestRobot = candidates.stream()
+                .filter(robot -> isEligible(robot, parcel, roundTripKm))
+                .min(Comparator
+                        .comparingDouble((Robot r) -> distanceToPickupKm(r.getLocation(), parcel.getPickupLocation()))
+                        .thenComparing(Comparator.comparing(
+                                (Robot r) -> r.getBattery() != null ? r.getBattery() : 0.0f,
+                                Comparator.reverseOrder())));
+
+        if (bestRobot.isEmpty()) {
+            if (raiseAlertIfUnavailable) {
+                alertRepository.save(Alert.builder()
+                        .type(AlertType.NO_ROBOTS_AVAILABLE)
+                        .message(NO_ROBOTS_AVAILABLE_MESSAGE)
+                        .value(0.0f)
+                        .time(LocalDateTime.now())
+                        .acknowledged(false)
+                        .fleet(parcel.getFleet())
+                        .build());
+            }
+            return false;
+        }
+
+        Robot selected = bestRobot.get();
+        parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
+        parcel.setRobot(selected);
+        selected.setStatus(RobotStatus.EN_ROUTE);
+        selected.setCurrentParcel(parcel);
+        float currentWeight = selected.getCurWeight() != null ? selected.getCurWeight() : 0.0f;
+        selected.setCurWeight(currentWeight + parcel.getWeight());
+
+        robotRepository.save(selected);
+        parcelRepository.save(parcel);
+        return true;
+    }
+
+    boolean isEligible(Robot robot, Parcel parcel, double roundTripKm) {
+        if (robot.getLifecycle() != RobotLifecycle.ACTIVE || robot.getStatus() != RobotStatus.IDLE) {
+            return false;
+        }
+        // BR1: minimum battery at booking >= 20%
+        if (robot.getBattery() == null || robot.getBattery() < MIN_BOOKING_BATTERY) {
+            return false;
+        }
+        // BR2: battery after round trip >= 10% reserve (5% drain per km)
+        if (!hasEnoughBatteryForRoundTrip(robot.getBattery(), roundTripKm)) {
+            return false;
+        }
+        // BR3: order weight > 0 and fits payload capacity
+        float currentWeight = robot.getCurWeight() != null ? robot.getCurWeight() : 0.0f;
+        if (parcel.getWeight() <= 0 || currentWeight + parcel.getWeight() > robot.getMaxWeight()) {
+            return false;
+        }
+        // BR4: temperature-sensitive order requires a refrigerated robot
+        return !parcel.isNeedsRefrigeration() || robot instanceof Refrigerated;
+    }
+
+    static boolean hasEnoughBatteryForRoundTrip(float batteryPercent, double roundTripKm) {
+        BigDecimal remaining = BigDecimal.valueOf(batteryPercent)
+                .subtract(BigDecimal.valueOf(roundTripKm).multiply(BATTERY_DRAIN_PER_KM));
+        return remaining.compareTo(RESERVE_BATTERY) >= 0;
+    }
+
+    static double distanceToPickupKm(Location robotLocation, Location pickupLocation) {
+        if (robotLocation == null || pickupLocation == null
+                || robotLocation.getLatitude() == null || robotLocation.getLongitude() == null
+                || pickupLocation.getLatitude() == null || pickupLocation.getLongitude() == null) {
+            return 0.0;
+        }
+        double lat1 = Math.toRadians(robotLocation.getLatitude());
+        double lon1 = Math.toRadians(robotLocation.getLongitude());
+        double lat2 = Math.toRadians(pickupLocation.getLatitude());
+        double lon2 = Math.toRadians(pickupLocation.getLongitude());
+
+        double dLat = lat2 - lat1;
+        double dLon = lon2 - lon1;
+        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
+                + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        return EARTH_RADIUS_KM * c;
     }
 }

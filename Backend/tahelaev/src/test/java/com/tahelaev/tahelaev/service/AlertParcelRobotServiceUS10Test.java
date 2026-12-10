@@ -58,7 +58,7 @@ class AlertParcelRobotServiceUS10Test {
     @InjectMocks
     private ParcelService parcelService;
 
-    private final RobotService robotService = new RobotService();
+    private final RobotService robotService = new RobotService(null, null, null);
 
     @Test
     @Requirement("TG-17")

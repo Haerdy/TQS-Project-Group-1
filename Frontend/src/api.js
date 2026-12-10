@@ -7,12 +7,28 @@ export class ApiError extends Error {
   }
 }
 
+// Identifies the signed-in persona to the backend until real authentication (US02) exists.
+function currentUserId() {
+  try {
+    return localStorage.getItem('tl-user');
+  } catch {
+    return null;
+  }
+}
+
+function userHeader() {
+  const userId = currentUserId();
+  return userId ? { 'X-User-Id': userId } : {};
+}
+
 async function request(method, path, body) {
+  const headers = { ...userHeader() };
+  if (body) headers['Content-Type'] = 'application/json';
   let res;
   try {
     res = await fetch(`/api${path}`, {
       method,
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      headers,
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -43,6 +59,48 @@ function safeJson(text) {
   }
 }
 
+/**
+ * Reads a server-sent event stream and calls onEvent with each event's JSON data, reconnecting after
+ * 3 s if the connection drops. EventSource cannot send X-User-Id, so the stream is read with fetch.
+ * Returns a function that stops listening.
+ */
+function watch(path, onEvent) {
+  const controller = new AbortController();
+  const listen = async () => {
+    while (!controller.signal.aborted) {
+      try {
+        const res = await fetch(`/api${path}`, {
+          headers: { Accept: 'text/event-stream', ...userHeader() },
+          signal: controller.signal,
+        });
+        if (!res.ok || !res.body) throw new ApiError(res.status, 'Live updates unavailable');
+        const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+        let buffer = '';
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += value;
+          const events = buffer.split(/\r?\n\r?\n/);
+          buffer = events.pop();
+          for (const event of events) {
+            const data = event
+              .split(/\r?\n/)
+              .filter((line) => line.startsWith('data:'))
+              .map((line) => line.slice(5).trim())
+              .join('\n');
+            if (data) onEvent(safeJson(data));
+          }
+        }
+      } catch {
+        if (controller.signal.aborted) return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+    }
+  };
+  listen();
+  return () => controller.abort();
+}
+
 export const api = {
   // Orders (US06, US08)
   createOrder: (order) => request('POST', '/parcels', order),
@@ -51,11 +109,14 @@ export const api = {
   ordersByUser: (userId) => request('GET', `/parcels/user/${userId}`),
   ordersByFleet: (fleetId) => request('GET', `/parcels/fleet/${fleetId}`),
   cancelOrder: (id) => request('POST', `/parcels/${id}/cancel`),
+  watchOrder: (id, onChange) => watch(`/parcels/${id}/events`, onChange),
 
   // Pricing (US07, US12)
   previewPrice: (body) => request('POST', '/pricing/preview', body),
   monthlyReport: (fleetId, year, month) =>
     request('GET', `/pricing/reports/${fleetId}?year=${year}&month=${month}`),
+  monthlyReports: (year, month) => request('GET', `/pricing/reports?year=${year}&month=${month}`),
+  updatePlatformFees: (body) => request('PUT', '/pricing/platform-fees', body),
 
   // Fleet (US01, US03, US04, US11)
   fleets: () => request('GET', '/fleets'),
@@ -67,10 +128,10 @@ export const api = {
     return request('GET', `/robots/fleet/${fleetId}${qs ? `?${qs}` : ''}`);
   },
   registerRobot: (body) => request('POST', '/robots', body),
-  setLifecycle: (id, lifecycle) => request('PATCH', `/robots/${id}/lifecycle`, { lifecycle }),
-  deleteRobot: (id) => request('DELETE', `/robots/${id}`),
-  pauseRobot: (id) => request('POST', `/robots/${id}/pause`),
-  resumeRobot: (id) => request('POST', `/robots/${id}/resume`),
+  setLifecycle: (fleetId, id, lifecycle) => request('PATCH', `/robots/fleet/${fleetId}/${id}/lifecycle`, { lifecycle }),
+  deleteRobot: (fleetId, id) => request('DELETE', `/robots/fleet/${fleetId}/${id}`),
+  pauseRobot: (fleetId, id) => request('POST', `/robots/fleet/${fleetId}/${id}/pause`),
+  resumeRobot: (fleetId, id) => request('POST', `/robots/fleet/${fleetId}/${id}/resume`),
 
   // Alerts (US11)
   alerts: (fleetId, unacknowledgedOnly) =>

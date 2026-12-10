@@ -5,6 +5,7 @@ import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotMalfunctionRequestDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
+import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.service.DispatchService;
@@ -18,6 +19,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -45,8 +47,9 @@ public class RobotController {
             @PathVariable UUID fleetId,
             @RequestParam(required = false) String type,
             @RequestParam(required = false) RobotStatus status,
-            @RequestParam(required = false) RobotLifecycle lifecycle) {
-        return ResponseEntity.ok(robotService.getFleetRobots(fleetId, type, status, lifecycle));
+            @RequestParam(required = false) RobotLifecycle lifecycle,
+            @RequestParam(required = false) String search) {
+        return ResponseEntity.ok(robotService.getFleetRobots(fleetId, type, status, lifecycle, search));
     }
 
     @GetMapping("/fleet/{fleetId}/{robotId}")
@@ -54,16 +57,26 @@ public class RobotController {
         return ResponseEntity.ok(robotService.getRobotById(robotId, fleetId));
     }
 
-    @PatchMapping("/{id}/lifecycle")
-    public ResponseEntity<RobotDto> updateLifecycle(
-            @PathVariable UUID id,
-            @Valid @RequestBody RobotLifecycleUpdateDto request) {
-        return ResponseEntity.ok(robotService.updateLifecycle(id, request));
+    @PutMapping("/fleet/{fleetId}/{robotId}")
+    public ResponseEntity<RobotDto> updateRobot(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @Valid @RequestBody RobotUpdateRequestDto request) {
+        return ResponseEntity.ok(robotService.updateRobot(robotId, fleetId, request));
     }
 
-    @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteRobot(@PathVariable UUID id) {
-        robotService.deleteRobot(id);
+    @PatchMapping("/fleet/{fleetId}/{robotId}/lifecycle")
+    public ResponseEntity<RobotDto> updateLifecycle(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId,
+            @Valid @RequestBody RobotLifecycleUpdateDto request) {
+        return ResponseEntity.ok(robotService.updateLifecycle(robotId, fleetId, request));
+    }
+
+
+    @DeleteMapping("/fleet/{fleetId}/{robotId}")
+    public ResponseEntity<Void> deleteRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+        robotService.deleteRobot(robotId, fleetId);
         return ResponseEntity.noContent().build();
     }
 
@@ -74,14 +87,14 @@ public class RobotController {
         return ResponseEntity.ok(robotService.updateTelemetry(id, telemetry));
     }
 
-    @PostMapping("/{id}/pause")
-    public ResponseEntity<RobotDto> pauseRobot(@PathVariable UUID id) {
-        return ResponseEntity.ok(robotService.pauseRobot(id));
+    @PostMapping("/fleet/{fleetId}/{robotId}/pause")
+    public ResponseEntity<RobotDto> pauseRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.pauseRobot(robotId, fleetId));
     }
 
-    @PostMapping("/{id}/resume")
-    public ResponseEntity<RobotDto> resumeRobot(@PathVariable UUID id) {
-        return ResponseEntity.ok(robotService.resumeRobot(id));
+    @PostMapping("/fleet/{fleetId}/{robotId}/resume")
+    public ResponseEntity<RobotDto> resumeRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.resumeRobot(robotId, fleetId));
     }
 
     @PostMapping("/{id}/malfunction")

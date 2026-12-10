@@ -7,6 +7,7 @@ import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.ParcelService;
+import com.tahelaev.tahelaev.service.ParcelStatusStream;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
@@ -40,6 +41,9 @@ class ParcelControllerTest {
 
     @MockitoBean
     private DispatchService dispatchService;
+
+    @MockitoBean
+    private ParcelStatusStream parcelStatusStream;
 
     @Test
     void createParcel_returnsCreatedParcel() throws Exception {
@@ -96,12 +100,12 @@ class ParcelControllerTest {
                 .endUserId(userId)
                 .build();
 
-        when(parcelService.getParcelById(1L)).thenReturn(dto);
+        when(parcelService.getParcelForUser(1L, userId)).thenReturn(dto);
         when(parcelService.getParcelByTrackingCode("TRK-001")).thenReturn(dto);
         when(parcelService.getParcelsByFleet(fleetId)).thenReturn(List.of(dto));
         when(parcelService.getParcelsByEndUser(userId)).thenReturn(List.of(dto));
 
-        mockMvc.perform(get("/api/parcels/{id}", 1L))
+        mockMvc.perform(get("/api/parcels/{id}", 1L).header(ParcelController.USER_HEADER, userId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.trackingCode", is("TRK-001")));
 
@@ -120,13 +124,14 @@ class ParcelControllerTest {
 
     @Test
     void cancelParcel_andUpdateStatus_returnUpdatedParcel() throws Exception {
+        UUID userId = UUID.randomUUID();
         ParcelDto cancelled = ParcelDto.builder().id(1L).status(ParcelStatus.CANCELLED).build();
         ParcelDto delivered = ParcelDto.builder().id(1L).status(ParcelStatus.DELIVERED).build();
 
-        when(parcelService.cancelParcel(1L)).thenReturn(cancelled);
+        when(parcelService.cancelParcel(1L, userId)).thenReturn(cancelled);
         when(parcelService.updateStatus(eq(1L), any(ParcelStatusUpdateDto.class))).thenReturn(delivered);
 
-        mockMvc.perform(post("/api/parcels/{id}/cancel", 1L))
+        mockMvc.perform(post("/api/parcels/{id}/cancel", 1L).header(ParcelController.USER_HEADER, userId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("CANCELLED")));
 
@@ -136,7 +141,7 @@ class ParcelControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("DELIVERED")));
 
-        verify(parcelService).cancelParcel(1L);
+        verify(parcelService).cancelParcel(1L, userId);
         verify(parcelService).updateStatus(eq(1L), any(ParcelStatusUpdateDto.class));
     }
 }

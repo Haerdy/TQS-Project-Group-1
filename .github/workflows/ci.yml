@@ -88,10 +88,6 @@ jobs:
           testFormat: "junit"
           testPaths: "Backend/tahelaev/target/TEST-junit-jupiter.xml"
           testExecKey: "TG-226"
-<<<<<<< HEAD
-          testMerge: false
-=======
->>>>>>> origin/dev
           xrayCloud: true
       - name: Upload test and coverage reports
         if: always()
