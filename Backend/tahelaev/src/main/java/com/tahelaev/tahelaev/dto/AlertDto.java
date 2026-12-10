@@ -23,5 +23,8 @@ public class AlertDto {
     private LocalDateTime ackTime;
     private UUID fleetId;
     private UUID robotId;
+    private String robotName;
+    private Long parcelId;
     private UUID acknowledgedById;
+    private String acknowledgedByName;
 }

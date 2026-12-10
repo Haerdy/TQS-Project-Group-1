@@ -76,6 +76,9 @@ CREATE TABLE IF NOT EXISTS robots (
     cargo_space_liters DOUBLE PRECISION NOT NULL,
     latitude DOUBLE PRECISION,
     longitude DOUBLE PRECISION,
+    paused_at TIMESTAMP WITHOUT TIME ZONE,
+    returning_to_base BOOLEAN DEFAULT FALSE,
+    last_telemetry_at TIMESTAMP WITHOUT TIME ZONE,
     fleet_id UUID REFERENCES fleets(id),
     current_parcel_id BIGINT,
     robot_type VARCHAR(31) NOT NULL
@@ -108,6 +111,8 @@ CREATE TABLE IF NOT EXISTS parcels (
     status VARCHAR(50) NOT NULL DEFAULT 'CREATED',
     created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW(),
     pickup_deadline TIMESTAMP WITHOUT TIME ZONE,
+    eta TIMESTAMP WITHOUT TIME ZONE,
+    failure_reason VARCHAR(255),
     pickup_address VARCHAR(255) NOT NULL,
     is_urgent BOOLEAN NOT NULL DEFAULT FALSE,
     distance_km REAL,
@@ -154,6 +159,7 @@ CREATE TABLE IF NOT EXISTS alerts (
     ack_time TIMESTAMP WITHOUT TIME ZONE,
     fleet_id UUID NOT NULL REFERENCES fleets(id),
     robot_id UUID REFERENCES robots(id),
+    parcel_id BIGINT REFERENCES parcels(id) ON DELETE SET NULL,
     acknowledged_by_id UUID REFERENCES system_admins(id)
 );
 

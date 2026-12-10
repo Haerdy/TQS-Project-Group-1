@@ -5,6 +5,7 @@ import com.tahelaev.tahelaev.enums.ParcelStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.stereotype.Repository;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -16,5 +17,6 @@ public interface ParcelRepository extends JpaRepository<Parcel, Long> {
     List<Parcel> findByEndUserId(UUID endUserId);
     List<Parcel> findByFleetIdAndStatus(UUID fleetId, ParcelStatus status);
     List<Parcel> findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(UUID fleetId, ParcelStatus status);
+    List<Parcel> findByFleetIdAndStatusInOrderByIsUrgentDescCreatedAtAsc(UUID fleetId, Collection<ParcelStatus> statuses);
     List<Parcel> findByRobotId(UUID robotId);
 }

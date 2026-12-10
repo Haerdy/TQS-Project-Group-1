@@ -27,6 +27,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 import lombok.experimental.SuperBuilder;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -83,6 +84,16 @@ public abstract class Robot {
 
     @Embedded
     private Location location;
+
+    @Column(name = "paused_at")
+    private LocalDateTime pausedAt;
+
+    @Column(name = "returning_to_base")
+    @Builder.Default
+    private Boolean returningToBase = false;
+
+    @Column(name = "last_telemetry_at")
+    private LocalDateTime lastTelemetryAt;
 
     @ManyToOne
     @JoinColumn(name = "fleet_id")

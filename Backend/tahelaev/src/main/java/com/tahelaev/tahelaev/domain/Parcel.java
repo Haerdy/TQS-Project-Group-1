@@ -75,6 +75,12 @@ public class Parcel {
     @Column(name = "pickup_deadline")
     private LocalDateTime pickupDeadline;
 
+    @Column(name = "eta")
+    private LocalDateTime eta;
+
+    @Column(name = "failure_reason")
+    private String failureReason;
+
     @Column(name = "pickup_address", nullable = false)
     private String pickupAddress;
 

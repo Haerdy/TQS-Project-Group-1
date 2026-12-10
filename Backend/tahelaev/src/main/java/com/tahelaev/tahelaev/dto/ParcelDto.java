@@ -27,6 +27,8 @@ public class ParcelDto {
     private ParcelStatus status;
     private LocalDateTime createdAt;
     private LocalDateTime pickupDeadline;
+    private LocalDateTime eta;
+    private String failureReason;
     private String pickupAddress;
     private boolean isUrgent;
     private DeliveryCostDto deliveryCost;
