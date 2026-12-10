@@ -22,6 +22,8 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
         String path = request.getRequestURI();
         if (!path.startsWith("/api/") || path.startsWith("/api/auth/")) return true;
+        // Public end-user registration: a visitor must be able to POST without a session.
+        if (HttpMethod.POST.matches(request.getMethod()) && path.equals("/api/users/end-users")) return true;
         Object value = request.getSession(false) == null ? null
                 : request.getSession(false).getAttribute(AuthenticatedUser.SESSION_ATTRIBUTE);
         if (!(value instanceof AuthenticatedUser user)) {
@@ -95,6 +97,23 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
             if (path.startsWith("/api/pricing/reports/")) return get && ("PLATFORM_ADMIN".equals(role) || "SYSTEM_ADMIN".equals(role));
             if (path.equals("/api/pricing/platform-fees")) return "PLATFORM_ADMIN".equals(role);
             return "SYSTEM_ADMIN".equals(role) || "END_USER".equals(role);
+        }
+        if (path.startsWith("/api/users")) {
+            // Admins may look up any user; an End User may only read their own record.
+            if ("PLATFORM_ADMIN".equals(role) || "SYSTEM_ADMIN".equals(role)) return get;
+            if ("END_USER".equals(role) && get) {
+                String tail = path.substring("/api/users".length());
+                if (tail.isEmpty() || tail.equals("/")) return false;
+                String idSegment = tail.startsWith("/") ? tail.substring(1) : tail;
+                int slash = idSegment.indexOf('/');
+                if (slash >= 0) idSegment = idSegment.substring(0, slash);
+                return user.id().toString().equalsIgnoreCase(idSegment);
+            }
+            return false;
+        }
+        if (path.startsWith("/api/simulation")) {
+            // The simulator is an operator tool: only hospital System Admins and the Platform Admin.
+            return "SYSTEM_ADMIN".equals(role) || "PLATFORM_ADMIN".equals(role);
         }
         if (path.startsWith("/api/parcels")) {
             if (path.contains("/fleet/")) return ("SYSTEM_ADMIN".equals(role) || "PLATFORM_ADMIN".equals(role)) && get;

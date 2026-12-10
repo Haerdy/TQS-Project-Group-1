@@ -218,6 +218,26 @@ public class ParcelService {
                 .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
     }
 
+    /** BR10: tracking an unrelated order answers 404 so its existence is not revealed. */
+    @Transactional(readOnly = true)
+    public ParcelDto getParcelByTrackingCodeForUser(String trackingCode, UUID callerId) {
+        Parcel parcel = parcelRepository.findByTrackingCode(trackingCode)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
+        User caller = userRepository.findById(callerId)
+                .orElseThrow(() -> new ResourceNotFoundException(ORDER_NOT_FOUND));
+        boolean visible;
+        if (caller instanceof EndUser) {
+            visible = parcel.getEndUser() != null && parcel.getEndUser().getId().equals(caller.getId());
+        } else if (caller instanceof SystemAdmin admin) {
+            visible = admin.getFleet() != null && parcel.getFleet() != null
+                    && admin.getFleet().getId().equals(parcel.getFleet().getId());
+        } else {
+            throw new ForbiddenOperationException(ROLE_CANNOT_VIEW_ORDERS);
+        }
+        if (!visible) throw new ResourceNotFoundException(ORDER_NOT_FOUND);
+        return toDto(parcel);
+    }
+
     /** System Admin's order list, newest first; urgent orders keep their flag (US06). */
     @Transactional(readOnly = true)
     public List<ParcelDto> getParcelsByFleet(UUID fleetId) {
