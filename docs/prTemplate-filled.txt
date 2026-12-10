@@ -1,0 +1,50 @@
+## Summary
+
+Fixes session-authentication regressions across registration, user access, simulation access, and parcel creation/tracking. End users are now constrained to their own identity and hospital when creating or viewing parcels, while `/api/auth/me` includes their address for order prefill.
+
+## Related work
+
+- Jira: Not provided
+- User story: US01 (end-user registration), US02 (session login)
+- Business rules: BR10 (end-user parcel identity/fleet and tenant isolation); other rule IDs not provided
+
+## Type of change
+
+- [ ] Feature
+- [x] Bug fix
+- [ ] Tests only
+- [ ] Refactor (no behaviour change)
+- [ ] CI / build / config
+- [ ] Docs
+
+## How was it tested?
+
+- [ ] Unit tests added or updated
+- [x] Integration tests added or updated — `AuthSmokeIntegrationTest` covers `/me` address, parcel ID/fleet enforcement, tracking visibility, public registration, and simulation operator access.
+- [x] Acceptance tests (Gherkin) added or updated, tagged with the story and rules (e.g. `@US05 @BR8`) — US01 registration and US02 login scenarios were added; confirm the feature tags include the applicable story/business-rule tags.
+- [ ] Business rules tested at their boundaries (e.g. BR1: 19 % refused, 20 % accepted)
+- [ ] `./mvnw clean verify` passes locally
+
+Manual test steps: Not provided. The listed regressions are covered by automated integration and acceptance tests; run `./mvnw clean verify` before merge and mark the checkbox above if it passes.
+
+## Screenshots / API examples
+
+No UI screenshots (backend/API change). Relevant API behaviour covered by the tests:
+
+- `POST /api/users/end-users` is available without an authenticated session.
+- `GET /api/auth/me` includes the authenticated end user's address.
+- End-user `POST /api/parcels` uses the session's end-user and fleet IDs rather than client-supplied IDs.
+- `GET /api/parcels/track/{code}` applies the same visibility restrictions as parcel lookup; inaccessible parcels return 404.
+- `/api/simulation/**` is restricted to `SYSTEM_ADMIN` or `PLATFORM_ADMIN`.
+
+## Checklist
+
+- [ ] PR title follows Conventional Commits with the Jira key, e.g. `TG-12 - feat: minimal fleet simulator` (Jira key was not provided)
+- [x] Tenant isolation respected: data from another hospital returns 404, wrong role returns 403 (BR10) — tracking visibility and session-bound parcel creation are covered; verify the exact wrong-role response in the tests if required.
+- [ ] No secrets, passwords or tokens in code or config — review before merge; registration's `password123` default should be confirmed as intentional and appropriate for the application.
+- [ ] Copilot review comments fixed or answered
+- [ ] Docs updated if behaviour, setup or API changed — confirm whether API documentation needs updating.
+
+## Notes for the reviewer
+
+Start with `SessionAuthInterceptor` and `AuthSmokeIntegrationTest`. Also review the `AuthenticatedUser` address addition and its 5-argument compatibility overload, the end-user password default in registration, and the session-derived IDs in parcel creation. Confirm the US01/US02 Gherkin tags and run `./mvnw clean verify` before merging. Jira key and verification/review checklist status were not included in the supplied change summary.
