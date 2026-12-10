@@ -7,28 +7,15 @@ export class ApiError extends Error {
   }
 }
 
-// Identifies the signed-in persona to the backend until real authentication (US02) exists.
-function currentUserId() {
-  try {
-    return localStorage.getItem('tl-user');
-  } catch {
-    return null;
-  }
-}
-
-function userHeader() {
-  const userId = currentUserId();
-  return userId ? { 'X-User-Id': userId } : {};
-}
-
 async function request(method, path, body) {
-  const headers = { ...userHeader() };
+  const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   let res;
   try {
     res = await fetch(`/api${path}`, {
       method,
       headers,
+      credentials: 'include',
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch {
@@ -38,6 +25,7 @@ async function request(method, path, body) {
   const text = await res.text();
   const data = text ? safeJson(text) : null;
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/auth/')) window.dispatchEvent(new Event('auth-expired'));
     let message = data?.message || `Request failed (${res.status})`;
     if (res.status >= 500) {
       // Spring answers with a JSON error body; the Vite proxy answers with nothing
@@ -70,7 +58,8 @@ function watch(path, onEvent) {
     while (!controller.signal.aborted) {
       try {
         const res = await fetch(`/api${path}`, {
-          headers: { Accept: 'text/event-stream', ...userHeader() },
+          headers: { Accept: 'text/event-stream' },
+          credentials: 'include',
           signal: controller.signal,
         });
         if (!res.ok || !res.body) throw new ApiError(res.status, 'Live updates unavailable');
@@ -102,6 +91,9 @@ function watch(path, onEvent) {
 }
 
 export const api = {
+  login: (email, password) => request('POST', '/auth/login', { email, password }),
+  me: () => request('GET', '/auth/me'),
+  logout: () => request('POST', '/auth/logout'),
   // Orders (US06, US08)
   createOrder: (order) => request('POST', '/parcels', order),
   getOrder: (id) => request('GET', `/parcels/${id}`),
