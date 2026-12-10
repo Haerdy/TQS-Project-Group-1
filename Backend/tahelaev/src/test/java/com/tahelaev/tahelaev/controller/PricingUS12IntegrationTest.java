@@ -23,6 +23,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+import static org.hamcrest.Matchers.hasItem;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -120,9 +121,8 @@ class PricingUS12IntegrationTest {
                         .param("year", "2026").param("month", "11")
                         .header("X-User-Role", "PLATFORM_ADMIN"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$[0].fleetId").value(fleetId.toString()))
-                .andExpect(jsonPath("$[0].robotsUsed").value(0))
-                .andExpect(jsonPath("$[0].deliveries").value(0))
-                .andExpect(jsonPath("$[0].totalAmount").value(0.0));
+                .andExpect(jsonPath("$[?(@.fleetId == '" + fleetId + "')].robotsUsed").value(hasItem(0)))
+                .andExpect(jsonPath("$[?(@.fleetId == '" + fleetId + "')].deliveries").value(hasItem(0)))
+                .andExpect(jsonPath("$[?(@.fleetId == '" + fleetId + "')].totalAmount").value(hasItem(0.0)));
     }
 }
