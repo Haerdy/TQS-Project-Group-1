@@ -56,6 +56,8 @@ export const api = {
   previewPrice: (body) => request('POST', '/pricing/preview', body),
   monthlyReport: (fleetId, year, month) =>
     request('GET', `/pricing/reports/${fleetId}?year=${year}&month=${month}`),
+  monthlyReports: (year, month) => request('GET', `/pricing/reports?year=${year}&month=${month}`),
+  updatePlatformFees: (body) => request('PUT', '/pricing/platform-fees', body),
 
   // Fleet (US01, US03, US04, US11)
   fleets: () => request('GET', '/fleets'),

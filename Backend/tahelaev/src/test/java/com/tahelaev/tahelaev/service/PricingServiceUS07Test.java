@@ -7,12 +7,15 @@ import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.domain.Item;
 import com.tahelaev.tahelaev.domain.PlatformManager;
 import com.tahelaev.tahelaev.domain.PlatformPricePolicy;
+import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.dto.ItemCreateDto;
+import com.tahelaev.tahelaev.dto.MonthlyRevenueReportDto;
 import com.tahelaev.tahelaev.dto.PricePreviewRequestDto;
 import com.tahelaev.tahelaev.dto.PricePreviewResponseDto;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -35,6 +38,9 @@ class PricingServiceUS07Test {
 
     @Mock
     private FleetRepository fleetRepository;
+
+    @Mock
+    private ParcelRepository parcelRepository;
 
     @InjectMocks
     private PricingService pricingService;
@@ -194,11 +200,17 @@ class PricingServiceUS07Test {
 
     @Test
     @Requirement("TG-14")
-    void generateMonthlyReport_isNotPartOfThisStory() {
+    void generateMonthlyReport_returnsAnEmptyReportWhenThereAreNoDeliveredOrders() {
         UUID fleetId = fleet.getId();
+        when(fleetRepository.findById(fleetId)).thenReturn(Optional.of(fleet));
+        when(parcelRepository.findByFleetIdAndStatus(fleetId, com.tahelaev.tahelaev.enums.ParcelStatus.DELIVERED))
+                .thenReturn(List.of());
 
-        assertThatThrownBy(() -> pricingService.generateMonthlyReport(fleetId, 2026, 11))
-                .isInstanceOf(UnsupportedOperationException.class);
+        MonthlyRevenueReportDto report = pricingService.generateMonthlyReport(fleetId, 2026, 11);
+
+        assertThat(report.getRobotsUsed()).isZero();
+        assertThat(report.getDeliveries()).isZero();
+        assertThat(report.getTotalAmount()).isZero();
     }
 
     private void assertPricingNotConfigured(Fleet target) {

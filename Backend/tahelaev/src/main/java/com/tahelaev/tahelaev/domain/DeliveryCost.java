@@ -38,6 +38,9 @@ public class DeliveryCost {
     @Column(name = "platform_fee_amount")
     private float platformFeeAmount;
 
+    @Column(name = "platform_robot_monthly_fee")
+    private float platformRobotMonthlyFee;
+
     @Column(name = "total_amount")
     private float totalAmount;
 }
