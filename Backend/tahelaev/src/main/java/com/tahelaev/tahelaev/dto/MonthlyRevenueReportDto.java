@@ -17,6 +17,7 @@ public class MonthlyRevenueReportDto {
     private int year;
     private int month;
     private int robotsUsed;
+    private int deliveries;
     private float robotFees;
     private float platformPercentageRevenue;
     private float totalAmount;

@@ -14,11 +14,14 @@ import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
-import com.tahelaev.tahelaev.exception.InvalidLifecycleTransitionException;
+import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.service.AlertService;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -43,14 +46,27 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class RobotServiceLifecycleTest {
 
+    private final UUID fleetId = UUID.randomUUID();
+
     @Mock
     private RobotRepository robotRepository;
+
+    @Mock
+    private FleetRepository fleetRepository;
+
+    @Mock
+    private AlertService alertService;
 
     @Mock
     private RobotLifecycleLogRepository robotLifecycleLogRepository;
 
     @InjectMocks
     private RobotService robotService;
+
+    @BeforeEach
+    void setLifecycleLogRepository() {
+        robotService.setRobotLifecycleLogRepository(robotLifecycleLogRepository);
+    }
 
     @ParameterizedTest
     @Requirement("TG-11")
@@ -65,7 +81,7 @@ class RobotServiceLifecycleTest {
     void allowedLifecycleTransitionsSucceedAndAreLogged(RobotLifecycle from, RobotLifecycle to) {
         UUID robotId = UUID.randomUUID();
         Fleet fleet = Fleet.builder()
-                .id(UUID.randomUUID())
+                .id(fleetId)
                 .fleetName("Hospital Alfa")
                 .noOfActiveRobots(from == RobotLifecycle.ACTIVE ? 1 : 0)
                 .build();
@@ -81,7 +97,8 @@ class RobotServiceLifecycleTest {
                 .fleet(fleet)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByFleetId(fleetId)).thenReturn(List.of(robot));
         when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
@@ -90,7 +107,7 @@ class RobotServiceLifecycleTest {
                 .changedBy("admin@alfa.test")
                 .build();
 
-        RobotDto result = robotService.updateLifecycle(robotId, request);
+        RobotDto result = robotService.updateLifecycle(robotId, fleetId, request);
 
         assertEquals(to, result.getLifecycle());
         if (to == RobotLifecycle.ACTIVE) {
@@ -136,12 +153,20 @@ class RobotServiceLifecycleTest {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
+
+        if (from == to) {
+            assertEquals(from, robotService.updateLifecycle(robotId, fleetId, new RobotLifecycleUpdateDto(to))
+                    .getLifecycle());
+            verify(robotRepository, never()).save(any());
+            verify(robotLifecycleLogRepository, never()).save(any());
+            return;
+        }
 
         RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(to);
-        InvalidLifecycleTransitionException ex = assertThrows(
-                InvalidLifecycleTransitionException.class,
-                () -> robotService.updateLifecycle(robotId, request)
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> robotService.updateLifecycle(robotId, fleetId, request)
         );
 
         assertEquals("Transition not allowed", ex.getMessage());
@@ -180,12 +205,12 @@ class RobotServiceLifecycleTest {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
 
         RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(target);
-        InvalidLifecycleTransitionException ex = assertThrows(
-                InvalidLifecycleTransitionException.class,
-                () -> robotService.updateLifecycle(robotId, request)
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> robotService.updateLifecycle(robotId, fleetId, request)
         );
 
         assertEquals("Robot has an active delivery", ex.getMessage());
@@ -196,35 +221,24 @@ class RobotServiceLifecycleTest {
 
     @Test
     @Requirement("TG-11")
-    void robotWithDeliveredParcelCanBeTakenOutOfService() {
+    void robotWithoutCurrentParcelCanBeTakenOutOfService() {
         UUID robotId = UUID.randomUUID();
-        Parcel deliveredParcel = Parcel.builder()
-                .id(101L)
-                .trackingCode("O-101")
-                .pickupCode("5678")
-                .size(Size.S)
-                .weight(1.0f)
-                .deliveryAddress("Ward 3")
-                .pickupAddress("Pharmacy")
-                .status(ParcelStatus.DELIVERED)
-                .build();
-
         Standard robot = Standard.builder()
                 .id(robotId)
                 .name("R-01")
                 .lifecycle(RobotLifecycle.ACTIVE)
                 .status(RobotStatus.IDLE)
-                .currentParcel(deliveredParcel)
                 .maxSpeedKm(15.0f)
                 .maxWeight(10.0f)
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
         when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        RobotDto result = robotService.updateLifecycle(robotId, new RobotLifecycleUpdateDto(RobotLifecycle.OUT_OF_SERVICE));
+        RobotDto result = robotService.updateLifecycle(robotId, fleetId,
+                new RobotLifecycleUpdateDto(RobotLifecycle.OUT_OF_SERVICE));
 
         assertEquals(RobotLifecycle.OUT_OF_SERVICE, result.getLifecycle());
         assertEquals(RobotStatus.OFFLINE, result.getStatus());
@@ -243,21 +257,21 @@ class RobotServiceLifecycleTest {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
 
         assertEquals(List.of(RobotLifecycle.ACTIVE, RobotLifecycle.RETIRED),
-                robotService.getAllowedLifecycleTransitions(robotId));
+                robotService.getAllowedLifecycleTransitions(robotId, fleetId));
 
         robot.setLifecycle(RobotLifecycle.ACTIVE);
         assertEquals(List.of(RobotLifecycle.OUT_OF_SERVICE, RobotLifecycle.RETIRED),
-                robotService.getAllowedLifecycleTransitions(robotId));
+                robotService.getAllowedLifecycleTransitions(robotId, fleetId));
 
         robot.setLifecycle(RobotLifecycle.OUT_OF_SERVICE);
         assertEquals(List.of(RobotLifecycle.ACTIVE, RobotLifecycle.RETIRED),
-                robotService.getAllowedLifecycleTransitions(robotId));
+                robotService.getAllowedLifecycleTransitions(robotId, fleetId));
 
         robot.setLifecycle(RobotLifecycle.RETIRED);
-        assertEquals(List.of(), robotService.getAllowedLifecycleTransitions(robotId));
+        assertEquals(List.of(), robotService.getAllowedLifecycleTransitions(robotId, fleetId));
     }
 
     @Test
@@ -275,10 +289,10 @@ class RobotServiceLifecycleTest {
                 .changedAt(now)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
         when(robotLifecycleLogRepository.findByRobotIdOrderByChangedAtDesc(robotId)).thenReturn(List.of(entry));
 
-        List<RobotLifecycleLogDto> history = robotService.getLifecycleHistory(robotId);
+        List<RobotLifecycleLogDto> history = robotService.getLifecycleHistory(robotId, fleetId);
 
         assertEquals(1, history.size());
         assertEquals(RobotLifecycle.REGISTERED, history.get(0).getFromLifecycle());
@@ -291,12 +305,12 @@ class RobotServiceLifecycleTest {
     @Requirement("TG-11")
     void updateLifecycleThrowsWhenRobotNotFound() {
         UUID unknownId = UUID.randomUUID();
-        when(robotRepository.findById(unknownId)).thenReturn(Optional.empty());
+        when(robotRepository.findByIdAndFleetId(unknownId, fleetId)).thenReturn(Optional.empty());
 
         RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(RobotLifecycle.ACTIVE);
         assertThrows(
                 ResourceNotFoundException.class,
-                () -> robotService.updateLifecycle(unknownId, request)
+                () -> robotService.updateLifecycle(unknownId, fleetId, request)
         );
     }
 
@@ -372,12 +386,12 @@ class RobotServiceLifecycleTest {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
 
         RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(target);
-        InvalidLifecycleTransitionException ex = assertThrows(
-                InvalidLifecycleTransitionException.class,
-                () -> robotService.updateLifecycle(robotId, request)
+        ConflictException ex = assertThrows(
+                ConflictException.class,
+                () -> robotService.updateLifecycle(robotId, fleetId, request)
         );
 
         assertEquals("Robot has an active delivery", ex.getMessage());
@@ -392,7 +406,7 @@ class RobotServiceLifecycleTest {
             "PAUSED, OUT_OF_SERVICE",
             "PAUSED, RETIRED"
     })
-    void pausedRobotCannotBeTakenOutOfServiceOrRetired(
+    void pausedRobotWithoutCurrentParcelCanBeTakenOutOfServiceOrRetired(
             RobotStatus status,
             RobotLifecycle target
     ) {
@@ -408,18 +422,13 @@ class RobotServiceLifecycleTest {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
+        when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(target);
-        InvalidLifecycleTransitionException ex = assertThrows(
-                InvalidLifecycleTransitionException.class,
-                () -> robotService.updateLifecycle(robotId, request)
-        );
-
-        assertEquals("Robot has an active delivery", ex.getMessage());
-        assertEquals(RobotLifecycle.ACTIVE, robot.getLifecycle());
-        verify(robotRepository, never()).save(any());
-        verify(robotLifecycleLogRepository, never()).save(any());
+        RobotDto result = robotService.updateLifecycle(robotId, fleetId, new RobotLifecycleUpdateDto(target));
+        assertEquals(target, result.getLifecycle());
+        assertEquals(RobotStatus.OFFLINE, result.getStatus());
     }
 
     @Test
@@ -436,15 +445,15 @@ class RobotServiceLifecycleTest {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
         when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
         // Caso 1: changedBy null
-        robotService.updateLifecycle(robotId, new RobotLifecycleUpdateDto(RobotLifecycle.ACTIVE));
+        robotService.updateLifecycle(robotId, fleetId, new RobotLifecycleUpdateDto(RobotLifecycle.ACTIVE));
 
         // Caso 2: changedBy blank ("   ")
-        robotService.updateLifecycle(robotId, RobotLifecycleUpdateDto.builder()
+        robotService.updateLifecycle(robotId, fleetId, RobotLifecycleUpdateDto.builder()
                 .lifecycle(RobotLifecycle.OUT_OF_SERVICE)
                 .changedBy("   ")
                 .build());

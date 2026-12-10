@@ -1,16 +1,20 @@
-package com.tahelaev.tahelaev.bdd;
+package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.RobotLifecycleLog;
 import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
+import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.service.AlertService;
 import com.tahelaev.tahelaev.service.RobotService;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
@@ -34,6 +38,8 @@ public class RobotLifecycleSteps {
 
     private RobotRepository robotRepository;
     private RobotLifecycleLogRepository robotLifecycleLogRepository;
+    private FleetRepository fleetRepository;
+    private AlertService alertService;
     private RobotService robotService;
 
     private Standard robot;
@@ -45,7 +51,10 @@ public class RobotLifecycleSteps {
     public void setUp() {
         robotRepository = mock(RobotRepository.class);
         robotLifecycleLogRepository = mock(RobotLifecycleLogRepository.class);
-        robotService = new RobotService(robotRepository, robotLifecycleLogRepository);
+        fleetRepository = mock(FleetRepository.class);
+        alertService = mock(AlertService.class);
+        robotService = new RobotService(robotRepository, fleetRepository, alertService);
+        robotService.setRobotLifecycleLogRepository(robotLifecycleLogRepository);
         resultDto = null;
         caughtException = null;
         allowedTransitions = null;
@@ -54,9 +63,11 @@ public class RobotLifecycleSteps {
     @Given("a robot {string} exists in lifecycle state {string}")
     public void aRobotExistsInLifecycleState(String name, String state) {
         RobotLifecycle lifecycle = RobotLifecycle.valueOf(state);
+        Fleet fleet = Fleet.builder().id(UUID.randomUUID()).fleetName("Hospital").build();
         robot = Standard.builder()
                 .id(UUID.randomUUID())
                 .name(name)
+                .fleet(fleet)
                 .lifecycle(lifecycle)
                 .status(lifecycle == RobotLifecycle.ACTIVE ? RobotStatus.IDLE : RobotStatus.OFFLINE)
                 .maxSpeedKm(15.0f)
@@ -64,7 +75,7 @@ public class RobotLifecycleSteps {
                 .cargoSpaceLiters(20.0)
                 .build();
 
-        when(robotRepository.findById(robot.getId())).thenReturn(Optional.of(robot));
+        when(robotRepository.findByIdAndFleetId(robot.getId(), fleet.getId())).thenReturn(Optional.of(robot));
         when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
     }
@@ -92,14 +103,14 @@ public class RobotLifecycleSteps {
                 .lifecycle(RobotLifecycle.valueOf(targetState))
                 .changedBy(actor)
                 .build();
-        resultDto = robotService.updateLifecycle(robot.getId(), request);
+        resultDto = robotService.updateLifecycle(robot.getId(), robot.getFleet().getId(), request);
     }
 
     @When("the System Admin attempts to transition the robot lifecycle to {string}")
     public void theSystemAdminAttemptsToTransitionTheRobotLifecycleTo(String targetState) {
         try {
             RobotLifecycleUpdateDto request = new RobotLifecycleUpdateDto(RobotLifecycle.valueOf(targetState));
-            resultDto = robotService.updateLifecycle(robot.getId(), request);
+            resultDto = robotService.updateLifecycle(robot.getId(), robot.getFleet().getId(), request);
         } catch (Exception ex) {
             caughtException = ex;
         }
@@ -107,7 +118,7 @@ public class RobotLifecycleSteps {
 
     @When("the System Admin requests the allowed lifecycle transitions")
     public void theSystemAdminRequestsTheAllowedLifecycleTransitions() {
-        allowedTransitions = robotService.getAllowedLifecycleTransitions(robot.getId());
+        allowedTransitions = robotService.getAllowedLifecycleTransitions(robot.getId(), robot.getFleet().getId());
     }
 
     @Then("the robot lifecycle state becomes {string}")
@@ -133,9 +144,10 @@ public class RobotLifecycleSteps {
         assertNotNull(log.getChangedAt());
     }
 
-    @Then("the transition is rejected with message {string}")
-    public void theTransitionIsRejectedWithMessage(String expectedMessage) {
+    @Then("the transition is rejected with HTTP 409 and message {string}")
+    public void theTransitionIsRejectedWithHttp409AndMessage(String expectedMessage) {
         assertNotNull(caughtException, "Expected an exception to be thrown");
+        assertEquals(ConflictException.class, caughtException.getClass());
         assertEquals(expectedMessage, caughtException.getMessage());
     }
 

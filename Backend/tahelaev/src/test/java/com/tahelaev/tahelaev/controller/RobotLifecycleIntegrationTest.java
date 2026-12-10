@@ -55,12 +55,14 @@ class RobotLifecycleIntegrationTest {
     private RobotLifecycleLogRepository robotLifecycleLogRepository;
 
     private Standard robot;
+    private UUID fleetId;
 
     @BeforeEach
     void setUp() {
         Fleet fleet = fleetRepository.save(Fleet.builder()
                 .fleetName("Hospital Alfa " + UUID.randomUUID())
                 .build());
+        fleetId = fleet.getId();
 
         robot = robotRepository.save(Standard.builder()
                 .name("R-01")
@@ -76,15 +78,14 @@ class RobotLifecycleIntegrationTest {
     @Test
     @Requirement("TG-11")
     void updateLifecycleTransitionsAndLogsUserAndTimestamp() throws Exception {
-        mockMvc.perform(patch("/api/robots/{id}/lifecycle", robot.getId())
-                        .header("X-User", "admin@alfa.test")
+        mockMvc.perform(patch("/api/robots/fleet/{fleetId}/{robotId}/lifecycle", fleetId, robot.getId())
                         .contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"lifecycle\":\"ACTIVE\"}"))
+                        .content("{\"lifecycle\":\"ACTIVE\",\"changedBy\":\"admin@alfa.test\"}"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.lifecycle").value("ACTIVE"))
                 .andExpect(jsonPath("$.status").value("IDLE"));
 
-        mockMvc.perform(get("/api/robots/{id}/lifecycle/history", robot.getId()))
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}/lifecycle/history", fleetId, robot.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].fromLifecycle").value("REGISTERED"))
@@ -95,14 +96,14 @@ class RobotLifecycleIntegrationTest {
 
     @Test
     @Requirement("TG-11")
-    void forbiddenLifecycleTransitionReturns400AndKeepsState() throws Exception {
+    void forbiddenLifecycleTransitionReturns409AndKeepsState() throws Exception {
         robot.setLifecycle(RobotLifecycle.RETIRED);
         robotRepository.save(robot);
 
-        mockMvc.perform(patch("/api/robots/{id}/lifecycle", robot.getId())
+        mockMvc.perform(patch("/api/robots/fleet/{fleetId}/{robotId}/lifecycle", fleetId, robot.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"lifecycle\":\"ACTIVE\"}"))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Transition not allowed"));
 
         Standard persisted = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
@@ -128,17 +129,17 @@ class RobotLifecycleIntegrationTest {
         robot.setCurrentParcel(activeOrder);
         robotRepository.save(robot);
 
-        mockMvc.perform(patch("/api/robots/{id}/lifecycle", robot.getId())
+        mockMvc.perform(patch("/api/robots/fleet/{fleetId}/{robotId}/lifecycle", fleetId, robot.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"lifecycle\":\"OUT_OF_SERVICE\"}"))
-                .andExpect(status().isBadRequest())
+                .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.message").value("Robot has an active delivery"));
     }
 
     @Test
     @Requirement("TG-11")
     void getAllowedTransitionsReturnsOnlyValidNextStates() throws Exception {
-        mockMvc.perform(get("/api/robots/{id}/lifecycle/allowed-transitions", robot.getId()))
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}/lifecycle/allowed-transitions", fleetId, robot.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", contains("ACTIVE", "RETIRED")));
     }
@@ -146,7 +147,7 @@ class RobotLifecycleIntegrationTest {
     @Test
     @Requirement("TG-11")
     void missingLifecycleReturns400ValidationError() throws Exception {
-        mockMvc.perform(patch("/api/robots/{id}/lifecycle", robot.getId())
+        mockMvc.perform(patch("/api/robots/fleet/{fleetId}/{robotId}/lifecycle", fleetId, robot.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest())
@@ -156,9 +157,24 @@ class RobotLifecycleIntegrationTest {
     @Test
     @Requirement("TG-11")
     void unknownRobotReturns404() throws Exception {
-        mockMvc.perform(patch("/api/robots/{id}/lifecycle", UUID.randomUUID())
+        mockMvc.perform(patch("/api/robots/fleet/{fleetId}/{robotId}/lifecycle", fleetId, UUID.randomUUID())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"lifecycle\":\"ACTIVE\"}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @Requirement("TG-11")
+    void anotherHospitalsRobotIsNotVisibleInLifecycleEndpoints() throws Exception {
+        UUID otherFleetId = fleetRepository.save(Fleet.builder()
+                .fleetName("Hospital Bravo " + UUID.randomUUID())
+                .build()).getId();
+
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}/lifecycle/history", otherFleetId, robot.getId()))
+                .andExpect(status().isNotFound());
+
+        mockMvc.perform(get("/api/robots/fleet/{fleetId}/{robotId}/lifecycle/allowed-transitions",
+                        otherFleetId, robot.getId()))
                 .andExpect(status().isNotFound());
     }
 }

@@ -28,7 +28,7 @@ Feature: Robot Lifecycle Management
   Scenario Outline: Forbidden lifecycle transitions are rejected
     Given a robot "HCA-STD-03" exists in lifecycle state "<from>"
     When the System Admin attempts to transition the robot lifecycle to "<to>"
-    Then the transition is rejected with message "Transition not allowed"
+    Then the transition is rejected with HTTP 409 and message "Transition not allowed"
     And the robot lifecycle state remains "<from>"
 
     Examples:
@@ -42,7 +42,7 @@ Feature: Robot Lifecycle Management
   Scenario: Block taking a robot out of service during an active delivery
     Given a robot "HCA-STD-04" is in lifecycle state "ACTIVE" with an active delivery
     When the System Admin attempts to transition the robot lifecycle to "OUT_OF_SERVICE"
-    Then the transition is rejected with message "Robot has an active delivery"
+    Then the transition is rejected with HTTP 409 and message "Robot has an active delivery"
     And the robot lifecycle state remains "ACTIVE"
 
   Scenario: Menu exposes only valid next lifecycle states

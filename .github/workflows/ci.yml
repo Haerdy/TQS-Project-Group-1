@@ -89,7 +89,6 @@ jobs:
           testPaths: "Backend/tahelaev/target/TEST-junit-jupiter.xml"
           testExecKey: "TG-226"
           xrayCloud: true
-
       - name: Upload test and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
