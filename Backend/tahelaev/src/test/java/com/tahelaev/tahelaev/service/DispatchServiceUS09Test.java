@@ -52,6 +52,8 @@ class DispatchServiceUS09Test {
     private AlertRepository alertRepository;
     @Mock
     private ParcelService parcelService;
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
 
     @InjectMocks
     private DispatchService dispatchService;

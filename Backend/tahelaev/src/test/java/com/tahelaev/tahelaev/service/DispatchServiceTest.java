@@ -78,9 +78,9 @@ class DispatchServiceTest {
                 parcelService,
                 systemAdminRepository,
                 dispatchOverrideLogRepository,
-                robotService
+                robotService,
+                liveUpdatePublisher
         );
-        dispatchService.setLiveUpdatePublisher(liveUpdatePublisher);
 
         fleetId = UUID.randomUUID();
         fleet = Fleet.builder().id(fleetId).fleetName("Hospital Alfa").build();

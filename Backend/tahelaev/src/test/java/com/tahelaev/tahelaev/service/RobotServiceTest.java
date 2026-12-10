@@ -22,6 +22,7 @@ import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
+import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -29,14 +30,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -50,7 +50,6 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -67,7 +66,16 @@ class RobotServiceTest {
     @Mock
     private AlertService alertService;
 
-    @InjectMocks
+    @Mock
+    private RobotLifecycleLogRepository robotLifecycleLogRepository;
+
+    @Mock
+    private ParcelRepository parcelRepository;
+
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
+
+    private Clock fixedClock;
     private RobotService robotService;
 
     private UUID fleetAlphaId;
@@ -77,6 +85,16 @@ class RobotServiceTest {
 
     @BeforeEach
     void setUp() {
+        fixedClock = Clock.fixed(Instant.parse("2026-11-15T10:15:00Z"), ZoneOffset.UTC);
+        robotService = new RobotService(
+                robotRepository,
+                fleetRepository,
+                alertService,
+                robotLifecycleLogRepository,
+                parcelRepository,
+                liveUpdatePublisher,
+                fixedClock
+        );
         fleetAlphaId = UUID.randomUUID();
         fleetBetaId = UUID.randomUUID();
         fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").robots(new ArrayList<>()).build();
@@ -664,11 +682,6 @@ class RobotServiceTest {
     @Test
     @DisplayName("US11: Paused robot stops moving on telemetry updates and broadcasts pause event")
     void pauseRobot_stopsMovementAndPublishesLiveEvent() {
-        FleetLiveUpdatePublisher publisher = mock(FleetLiveUpdatePublisher.class);
-        Clock fixedClock = Clock.fixed(Instant.parse("2026-11-15T10:15:00Z"), ZoneId.of("UTC"));
-        robotService.setLiveUpdatePublisher(publisher);
-        robotService.setClock(fixedClock);
-
         UUID robotId = UUID.randomUUID();
         Robot robot = Standard.builder()
                 .id(robotId).name("R-01").fleet(fleetAlpha)
@@ -683,7 +696,7 @@ class RobotServiceTest {
         RobotDto paused = robotService.pauseRobot(robotId, fleetAlphaId);
         assertEquals(RobotStatus.PAUSED, paused.getStatus());
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 15), paused.getPausedAt());
-        verify(publisher).publishEvent(eq(fleetAlphaId), eq("robot-paused"), eq(paused));
+        verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-paused"), eq(paused));
 
         RobotDto afterTelemetry = robotService.updateTelemetry(robotId, RobotTelemetryDto.builder()
                 .location(new LocationDto(40.9999, -8.9999))
@@ -696,19 +709,12 @@ class RobotServiceTest {
         assertEquals(-8.6500, afterTelemetry.getLocation().getLongitude());
         assertEquals(5.0f, afterTelemetry.getMileageKm());
         assertEquals(75.0f, afterTelemetry.getBattery());
-        verify(publisher).publishEvent(eq(fleetAlphaId), eq("robot-telemetry"), eq(afterTelemetry));
+        verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-telemetry"), eq(afterTelemetry));
     }
 
     @Test
     @DisplayName("US11: Resuming a paused robot recalculates ETA by pause duration and estimates ETA when missing")
     void resumeRobot_recalculatesEtaAndPublishesLiveEvent() {
-        ParcelRepository parcelRepo = mock(ParcelRepository.class);
-        FleetLiveUpdatePublisher publisher = mock(FleetLiveUpdatePublisher.class);
-        Clock fixedClock = Clock.fixed(Instant.parse("2026-11-15T10:15:00Z"), ZoneId.of("UTC"));
-        robotService.setParcelRepository(parcelRepo);
-        robotService.setLiveUpdatePublisher(publisher);
-        robotService.setClock(fixedClock);
-
         UUID robotId = UUID.randomUUID();
         Parcel parcel = Parcel.builder()
                 .id(100L).trackingCode("O-100").status(ParcelStatus.IN_TRANSIT)
@@ -729,8 +735,8 @@ class RobotServiceTest {
         assertNull(resumed.getPausedAt());
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 37), parcel.getEta());
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 37), resumed.getCurrentParcelEta());
-        verify(parcelRepo).save(parcel);
-        verify(publisher).publishEvent(eq(fleetAlphaId), eq("robot-resumed"), eq(resumed));
+        verify(parcelRepository).save(parcel);
+        verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-resumed"), eq(resumed));
 
         // When ETA is null, estimate from distance and speed
         Parcel noEtaParcel = Parcel.builder()

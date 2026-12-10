@@ -25,7 +25,6 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -56,13 +55,7 @@ public class DispatchService {
     private final SystemAdminRepository systemAdminRepository;
     private final DispatchOverrideLogRepository dispatchOverrideLogRepository;
     private final RobotService robotService;
-
-    @Autowired(required = false)
-    private FleetLiveUpdatePublisher liveUpdatePublisher;
-
-    public void setLiveUpdatePublisher(FleetLiveUpdatePublisher liveUpdatePublisher) {
-        this.liveUpdatePublisher = liveUpdatePublisher;
-    }
+    private final FleetLiveUpdatePublisher liveUpdatePublisher;
 
     /**
      * Attempts to automatically match and assign a created order to the best eligible robot (US09, BR1-BR4).
@@ -202,9 +195,7 @@ public class DispatchService {
                 .orderOutcome(orderOutcome)
                 .build();
 
-        if (liveUpdatePublisher != null) {
-            liveUpdatePublisher.publishEvent(fleetId, "robot-recalled", response);
-        }
+        liveUpdatePublisher.publishEvent(fleetId, "robot-recalled", response);
         return response;
     }
 
