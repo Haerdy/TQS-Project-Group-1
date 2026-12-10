@@ -1,7 +1,9 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Location;
+import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.domain.Standard;
@@ -11,10 +13,14 @@ import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.SimulationRouteRequestDto;
 import com.tahelaev.tahelaev.dto.SimulationStartRequestDto;
+import com.tahelaev.tahelaev.dto.SimulationStatusDto;
 import com.tahelaev.tahelaev.dto.SimulationTickResultDto;
 import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.exception.BadRequestException;
+import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +29,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -31,8 +38,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyFloat;
@@ -371,5 +380,442 @@ class SimulationServiceTest {
                 .location(new Location(40.6310, -8.6510))
                 .build();
         return List.of(std, ref);
+    }
+
+    @Test
+    void ensureRouteIfAssignedParcel_assignedParcelWithDeliveryCostAndLocation_createsRouteAndCompletes() {
+        UUID robotId = UUID.randomUUID();
+        Parcel parcel = Parcel.builder()
+                .id(1L)
+                .status(ParcelStatus.ASSIGNED)
+                .deliveryCost(DeliveryCost.builder().distanceKm(0.5f).build())
+                .build();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-10").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6400, -8.6600))
+                .currentParcel(parcel)
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        RobotDto afterTick1 = simulationService.tick().getRobots().get(0);
+        assertEquals(RobotStatus.EN_ROUTE, afterTick1.getStatus());
+        assertEquals(1, simulationService.getStatus().getActiveRoutes());
+        assertTrue(afterTick1.getLocation().getLatitude() > 40.6400);
+        assertEquals(-8.6600, afterTick1.getLocation().getLongitude(), 1e-6);
+
+        // 0.5 km at 0.25 km/tick arrives on tick 2
+        RobotDto afterTick2 = simulationService.tick().getRobots().get(0);
+        assertEquals(RobotStatus.IDLE, afterTick2.getStatus());
+        assertEquals(0.5f, afterTick2.getMileageKm(), 0.01f);
+        assertEquals(0, simulationService.getStatus().getActiveRoutes());
+    }
+
+    @Test
+    void ensureRouteIfAssignedParcel_inTransitParcelWithoutDeliveryCostOrLocation_usesDefaults() {
+        UUID robotId = UUID.randomUUID();
+        Parcel parcel = Parcel.builder()
+                .id(2L)
+                .status(ParcelStatus.IN_TRANSIT)
+                .deliveryCost(null)
+                .build();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-11").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(null)
+                .currentParcel(parcel)
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        RobotDto afterTick1 = simulationService.tick().getRobots().get(0);
+        assertEquals(RobotStatus.EN_ROUTE, afterTick1.getStatus());
+        assertNotNull(afterTick1.getLocation());
+        assertTrue(afterTick1.getLocation().getLatitude() > 40.6300);
+        assertEquals(-8.6500, afterTick1.getLocation().getLongitude(), 1e-6);
+
+        // Default 2.0 km route -> 8 ticks total (7 more ticks)
+        RobotDto afterArrival = simulationService.advanceTicks(7).getRobots().get(0);
+        assertEquals(RobotStatus.IDLE, afterArrival.getStatus());
+        assertEquals(2.0f, afterArrival.getMileageKm(), 0.01f);
+    }
+
+    @Test
+    void ensureRouteIfAssignedParcel_robotWithoutParcelOrNonActiveParcel_staysUntouched() {
+        UUID r1Id = UUID.randomUUID();
+        UUID r2Id = UUID.randomUUID();
+        Robot noParcel = Standard.builder()
+                .id(r1Id).name("R-12").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).mileageKm(1.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6300, -8.6500))
+                .currentParcel(null)
+                .build();
+        Robot deliveredParcelRobot = Standard.builder()
+                .id(r2Id).name("R-13").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).mileageKm(2.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6310, -8.6510))
+                .currentParcel(Parcel.builder().id(3L).status(ParcelStatus.DELIVERED).build())
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(noParcel, deliveredParcelRobot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        simulationService.tick();
+
+        assertEquals(RobotStatus.IDLE, noParcel.getStatus());
+        assertEquals(40.6300, noParcel.getLocation().getLatitude());
+        assertEquals(80.0f, noParcel.getBattery());
+        assertEquals(RobotStatus.IDLE, deliveredParcelRobot.getStatus());
+        assertEquals(0, simulationService.getStatus().getActiveRoutes());
+    }
+
+    @Test
+    void reset_clearsRunningFlagTickCounterRoutesAndMalfunctionHistory() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-14").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6300, -8.6500))
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(99L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+        simulationService.assignRoute(robotId, SimulationRouteRequestDto.builder()
+                .origin(new LocationDto(40.6300, -8.6500))
+                .destination(new LocationDto(40.6480, -8.6500))
+                .totalDistanceKm(2.0f)
+                .build());
+        simulationService.tick();
+        simulationService.injectMalfunction(robotId, "Wheel jam");
+
+        assertTrue(simulationService.getStatus().isRunning());
+        assertEquals(1L, simulationService.getStatus().getCurrentTick());
+        assertEquals(1, simulationService.getMalfunctionHistory().size());
+
+        // Assign another route to verify reset clears active routes too
+        robot.setStatus(RobotStatus.IDLE);
+        simulationService.assignRoute(robotId, SimulationRouteRequestDto.builder()
+                .origin(new LocationDto(40.6300, -8.6500))
+                .destination(new LocationDto(40.6480, -8.6500))
+                .totalDistanceKm(2.0f)
+                .build());
+        assertEquals(1, simulationService.getStatus().getActiveRoutes());
+
+        SimulationStatusDto resetStatus = simulationService.reset(7L, 0.25);
+
+        assertFalse(resetStatus.isRunning());
+        assertEquals(0L, resetStatus.getCurrentTick());
+        assertEquals(7L, resetStatus.getSeed());
+        assertEquals(0.25, resetStatus.getMalfunctionProbabilityPerTick());
+        assertEquals(0, resetStatus.getActiveRoutes());
+        assertTrue(resetStatus.getMalfunctionEvents().isEmpty());
+        assertTrue(simulationService.getMalfunctionHistory().isEmpty());
+
+        SimulationStatusDto defaultReset = simulationService.reset(null, null);
+        assertEquals(42L, defaultReset.getSeed());
+        assertEquals(0.25, defaultReset.getMalfunctionProbabilityPerTick());
+
+        assertThrows(BadRequestException.class, () -> simulationService.reset(42L, -0.1));
+        assertThrows(BadRequestException.class, () -> simulationService.reset(42L, 1.1));
+    }
+
+    @Test
+    void assignRoute_onNonActiveRobot_throwsIllegalStateException() {
+        UUID robotId = UUID.randomUUID();
+        Robot registered = Standard.builder()
+                .id(robotId).name("R-15").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.REGISTERED).status(RobotStatus.OFFLINE)
+                .battery(100.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(registered));
+
+        SimulationRouteRequestDto route = SimulationRouteRequestDto.builder()
+                .origin(new LocationDto(40.6300, -8.6500))
+                .destination(new LocationDto(40.6400, -8.6500))
+                .totalDistanceKm(1.0f)
+                .build();
+
+        IllegalStateException ex = assertThrows(IllegalStateException.class,
+                () -> simulationService.assignRoute(robotId, route));
+        assertEquals("Only active robots can be assigned a simulated route", ex.getMessage());
+    }
+
+    @Test
+    void assignRoute_validatesInputsAndComputesDistanceWhenOmitted() {
+        UUID missingId = UUID.randomUUID();
+        when(robotRepository.findById(missingId)).thenReturn(Optional.empty());
+        SimulationRouteRequestDto validRoute = SimulationRouteRequestDto.builder()
+                .origin(new LocationDto(40.6300, -8.6500))
+                .destination(new LocationDto(40.6480, -8.6500))
+                .build();
+        assertThrows(ResourceNotFoundException.class, () -> simulationService.assignRoute(missingId, validRoute));
+
+        UUID robotId = UUID.randomUUID();
+        Robot active = Standard.builder()
+                .id(robotId).name("R-16").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(90.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .build();
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(active));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        SimulationRouteRequestDto missingOrigin = SimulationRouteRequestDto.builder()
+                .destination(new LocationDto(40.6480, -8.6500))
+                .build();
+        assertThrows(BadRequestException.class, () -> simulationService.assignRoute(robotId, missingOrigin));
+
+        SimulationRouteRequestDto zeroDistance = SimulationRouteRequestDto.builder()
+                .origin(new LocationDto(40.6300, -8.6500))
+                .destination(new LocationDto(40.6480, -8.6500))
+                .totalDistanceKm(0.0f)
+                .build();
+        assertThrows(BadRequestException.class, () -> simulationService.assignRoute(robotId, zeroDistance));
+
+        // Omitting totalDistanceKm computes distance via DispatchService.distanceToPickupKm
+        RobotDto assigned = simulationService.assignRoute(robotId, validRoute);
+        assertEquals(RobotStatus.EN_ROUTE, assigned.getStatus());
+        assertEquals(1, simulationService.getStatus().getActiveRoutes());
+    }
+
+    @Test
+    void advanceRobotMovement_batteryDropsBelowThreshold_raisesLowBatteryAlertAndChargesOnArrival() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-17").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(20.5f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6300, -8.6500))
+                .build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+        simulationService.assignRoute(robotId, SimulationRouteRequestDto.builder()
+                .origin(new LocationDto(40.6300, -8.6500))
+                .destination(new LocationDto(40.6322, -8.6500))
+                .totalDistanceKm(0.25f)
+                .build());
+
+        // 0.25 km drains 1.25% -> battery drops from 20.5% to 19.25% (< 20%)
+        RobotDto afterTick = simulationService.tick().getRobots().get(0);
+        assertEquals(19.25f, afterTick.getBattery(), 0.01f);
+        assertEquals(RobotStatus.CHARGING, afterTick.getStatus());
+        verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.LOW_BATTERY), any(), eq(19.25f));
+    }
+
+    @Test
+    void simulateRefrigeratedTemperature_outsideSafeRange_raisesTempOutOfRangeAlert() {
+        UUID hotId = UUID.randomUUID();
+        UUID coldId = UUID.randomUUID();
+        UUID defaultTempId = UUID.randomUUID();
+
+        Refrigerated tooHot = Refrigerated.builder()
+                .id(hotId).name("R-HOT").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).maxSpeedKm(18.0f).maxWeight(10.0f).cargoSpaceLiters(35.0)
+                .minTempC(2.0f).maxTempC(8.0f).targetTempC(4.0f).currentTempC(10.0f)
+                .build();
+        Refrigerated tooCold = Refrigerated.builder()
+                .id(coldId).name("R-COLD").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).maxSpeedKm(18.0f).maxWeight(10.0f).cargoSpaceLiters(35.0)
+                .minTempC(2.0f).maxTempC(8.0f).targetTempC(4.0f).currentTempC(0.0f)
+                .build();
+        Refrigerated defaultTemp = Refrigerated.builder()
+                .id(defaultTempId).name("R-DEF").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                .battery(80.0f).maxSpeedKm(18.0f).maxWeight(10.0f).cargoSpaceLiters(35.0)
+                .minTempC(2.0f).maxTempC(8.0f).targetTempC(null).currentTempC(null)
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(tooHot, tooCold, defaultTemp));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        simulationService.tick();
+
+        assertTrue(tooHot.getCurrentTempC() > 8.0f);
+        assertTrue(tooCold.getCurrentTempC() < 2.0f);
+        assertTrue(RobotService.isTemperatureInSafeRange(defaultTemp.getCurrentTempC()));
+        verify(alertService).createAlert(eq(fleetAlphaId), eq(hotId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), eq(tooHot.getCurrentTempC()));
+        verify(alertService).createAlert(eq(fleetAlphaId), eq(coldId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), eq(tooCold.getCurrentTempC()));
+        verify(alertService, never()).createAlert(eq(fleetAlphaId), eq(defaultTempId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), anyFloat());
+    }
+
+    @ParameterizedTest
+    @ValueSource(doubles = {-0.01, 1.01})
+    void start_invalidMalfunctionProbability_throwsBadRequestException(double invalidProbability) {
+        SimulationStartRequestDto request = SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(invalidProbability)
+                .build();
+
+        assertThrows(BadRequestException.class, () -> simulationService.start(request));
+    }
+
+    @Test
+    void start_nullRequest_usesDefaultSeedAndProbability() {
+        SimulationStatusDto status = simulationService.start(null);
+        assertTrue(status.isRunning());
+        assertEquals(42L, status.getSeed());
+        assertEquals(SimulationService.DEFAULT_MALFUNCTION_PROBABILITY, status.getMalfunctionProbabilityPerTick());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {0, -1})
+    void advanceTicks_nonPositiveCount_throwsBadRequestException(int invalidCount) {
+        assertThrows(BadRequestException.class, () -> simulationService.advanceTicks(invalidCount));
+    }
+
+    @Test
+    void scheduledTick_doesNothingWhenStoppedAndTicksWhenRunning() {
+        // Initially stopped: scheduledTick does not query robots or increment tick
+        simulationService.scheduledTick();
+        assertEquals(0L, simulationService.getStatus().getCurrentTick());
+        verify(robotRepository, never()).findAll();
+
+        when(robotRepository.findAll()).thenReturn(List.of());
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        simulationService.scheduledTick();
+        assertEquals(1L, simulationService.getStatus().getCurrentTick());
+        verify(robotRepository).findAll();
+
+        simulationService.stop();
+        simulationService.scheduledTick();
+        assertEquals(1L, simulationService.getStatus().getCurrentTick());
+    }
+
+    @Test
+    void tick_probabilityOneTriggersMalfunctionAndSkipsPausedRobot() {
+        UUID enRouteId = UUID.randomUUID();
+        UUID pausedId = UUID.randomUUID();
+
+        Robot enRoute = Standard.builder()
+                .id(enRouteId).name("R-18").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(80.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6300, -8.6500))
+                .build();
+        Robot paused = Standard.builder()
+                .id(pausedId).name("R-19").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.PAUSED)
+                .battery(80.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6310, -8.6510))
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(enRoute, paused));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(1.0)
+                .build());
+
+        SimulationTickResultDto result = simulationService.tick();
+        assertEquals(1, result.getNewMalfunctions().size());
+        assertEquals(enRouteId, result.getNewMalfunctions().get(0).getRobotId());
+        assertEquals("Simulated malfunction", result.getNewMalfunctions().get(0).getReason());
+        assertEquals(RobotStatus.OFFLINE, enRoute.getStatus());
+        assertEquals(RobotStatus.PAUSED, paused.getStatus());
+        verify(dispatchService).handleRobotMalfunction(enRouteId, "Simulated malfunction");
+        verify(robotRepository, never()).save(paused);
+    }
+
+    @Test
+    void injectMalfunction_blankReasonUsesDefaultAndUnknownRobotThrowsNotFound() {
+        UUID missingId = UUID.randomUUID();
+        when(robotRepository.findById(missingId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> simulationService.injectMalfunction(missingId, "Fault"));
+
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-20").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(70.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .build();
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        MalfunctionEventDto event = simulationService.injectMalfunction(robotId, "   ");
+        assertEquals("Injected malfunction", event.getReason());
+        verify(dispatchService).handleRobotMalfunction(robotId, "Injected malfunction");
+    }
+
+    @Test
+    void tick_handlesNullLocationMileageBatteryAndFleetSafely() {
+        UUID freeRoamId = UUID.randomUUID();
+        UUID chargingId = UUID.randomUUID();
+
+        Robot freeRoamNullFields = Standard.builder()
+                .id(freeRoamId).name("R-21").fleet(null)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(null).mileageKm(null).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(null)
+                .build();
+        Robot chargingNullBattery = Standard.builder()
+                .id(chargingId).name("R-22").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.CHARGING)
+                .battery(null).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(freeRoamNullFields, chargingNullBattery));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        simulationService.tick();
+
+        assertNotNull(freeRoamNullFields.getLocation());
+        assertEquals(0.25f, freeRoamNullFields.getMileageKm(), 0.01f);
+        assertEquals(0.0f, freeRoamNullFields.getBattery(), 0.01f);
+        assertEquals(10.0f, chargingNullBattery.getBattery(), 0.01f);
+        verify(alertService, never()).createAlert(any(), eq(freeRoamId), any(), any(), anyFloat());
     }
 }

@@ -7,6 +7,7 @@ import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.domain.SystemAdmin;
 import com.tahelaev.tahelaev.dto.AlertDto;
 import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
@@ -25,6 +26,8 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
@@ -105,5 +108,50 @@ class AlertServiceTest {
         List<AlertDto> result = alertService.getAlertsByFleet(fleetId, true);
         assertEquals(1, result.size());
         assertEquals(AlertType.LOW_BATTERY, result.get(0).getType());
+    }
+
+    @Test
+    void createAlert_withoutRobotId_andMissingEntities() {
+        UUID fleetId = UUID.randomUUID();
+        UUID missingFleetId = UUID.randomUUID();
+        UUID missingRobotId = UUID.randomUUID();
+        Fleet fleet = Fleet.builder().id(fleetId).fleetName("Hospital Alfa").build();
+
+        when(fleetRepository.findById(missingFleetId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> alertService.createAlert(missingFleetId, null, AlertType.NO_ROBOTS_AVAILABLE, "No robots", 0.0f));
+
+        when(fleetRepository.findById(fleetId)).thenReturn(Optional.of(fleet));
+        when(robotRepository.findById(missingRobotId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class,
+                () -> alertService.createAlert(fleetId, missingRobotId, AlertType.ROBOT_FAILURE, "Fail", 0.0f));
+
+        when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
+        Alert fleetWide = alertService.createAlert(fleetId, null, AlertType.NO_ROBOTS_AVAILABLE, "No robots", 0.0f);
+        assertNull(fleetWide.getRobot());
+        assertEquals(AlertType.NO_ROBOTS_AVAILABLE, fleetWide.getType());
+    }
+
+    @Test
+    void getAlertsByFleet_allAlertsAndAcknowledgeNotFound() {
+        UUID fleetId = UUID.randomUUID();
+        Fleet fleet = Fleet.builder().id(fleetId).fleetName("Hospital Alfa").build();
+        Alert a1 = Alert.builder().id(UUID.randomUUID()).fleet(fleet).type(AlertType.TEMP_OUT_OF_RANGE)
+                .message("Temp").value(9.0f).time(LocalDateTime.now()).acknowledged(true).build();
+
+        when(alertRepository.findByFleetId(fleetId)).thenReturn(List.of(a1));
+        List<AlertDto> all = alertService.getAlertsByFleet(fleetId, false);
+        assertEquals(1, all.size());
+        assertNull(all.get(0).getRobotId());
+        assertNull(all.get(0).getAcknowledgedById());
+
+        UUID alertId = UUID.randomUUID();
+        UUID adminId = UUID.randomUUID();
+        when(alertRepository.findById(alertId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> alertService.acknowledgeAlert(alertId, adminId));
+
+        when(alertRepository.findById(alertId)).thenReturn(Optional.of(a1));
+        when(systemAdminRepository.findById(adminId)).thenReturn(Optional.empty());
+        assertThrows(ResourceNotFoundException.class, () -> alertService.acknowledgeAlert(alertId, adminId));
     }
 }

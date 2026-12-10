@@ -134,17 +134,16 @@ public class SimulationService {
             throw new BadRequestException("Origin and destination coordinates are required");
         }
 
+        Location origin = new Location(originDto.getLatitude(), originDto.getLongitude());
+        Location destination = new Location(destDto.getLatitude(), destDto.getLongitude());
+
         double distanceKm = request.getTotalDistanceKm() != null
                 ? request.getTotalDistanceKm()
-                : Math.max(0.1, haversineKm(originDto.getLatitude(), originDto.getLongitude(),
-                destDto.getLatitude(), destDto.getLongitude()));
+                : Math.max(0.1, DispatchService.distanceToPickupKm(origin, destination));
 
         if (distanceKm <= 0) {
             throw new BadRequestException("Route distance must be greater than 0");
         }
-
-        Location origin = new Location(originDto.getLatitude(), originDto.getLongitude());
-        Location destination = new Location(destDto.getLatitude(), destDto.getLongitude());
 
         activeRoutes.put(robotId, new RoutePlan(origin, destination, distanceKm));
         robot.setLocation(new Location(origin.getLatitude(), origin.getLongitude()));
@@ -404,17 +403,6 @@ public class SimulationService {
 
     private float round2(float value) {
         return Math.round(value * 100.0f) / 100.0f;
-    }
-
-    private double haversineKm(double lat1, double lon1, double lat2, double lon2) {
-        double earthRadiusKm = 6371.0;
-        double dLat = Math.toRadians(lat2 - lat1);
-        double dLon = Math.toRadians(lon2 - lon1);
-        double a = Math.sin(dLat / 2) * Math.sin(dLat / 2)
-                + Math.cos(Math.toRadians(lat1)) * Math.cos(Math.toRadians(lat2))
-                * Math.sin(dLon / 2) * Math.sin(dLon / 2);
-        double c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-        return earthRadiusKm * c;
     }
 
     private static final class RoutePlan {

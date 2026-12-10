@@ -110,4 +110,53 @@ class SimulationControllerTest {
                 .andExpect(jsonPath("$.reason").value("Sensor fault"))
                 .andExpect(jsonPath("$.timestamp").isNotEmpty());
     }
+
+    @Test
+    void stop_returnsStoppedSimulationStatus() throws Exception {
+        SimulationStatusDto stoppedStatus = SimulationStatusDto.builder()
+                .running(false)
+                .seed(42L)
+                .currentTick(5L)
+                .tickIntervalMs(2000L)
+                .malfunctionProbabilityPerTick(0.01)
+                .activeRoutes(0)
+                .malfunctionEvents(List.of())
+                .build();
+
+        when(simulationService.stop()).thenReturn(stoppedStatus);
+
+        mockMvc.perform(post("/api/simulation/stop"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.running").value(false))
+                .andExpect(jsonPath("$.currentTick").value(5));
+    }
+
+    @Test
+    void assignRoute_returnsEnRouteRobot() throws Exception {
+        UUID robotId = UUID.randomUUID();
+        RobotDto robot = RobotDto.builder()
+                .id(robotId)
+                .name("R-01")
+                .robotType("STANDARD")
+                .lifecycle(RobotLifecycle.ACTIVE)
+                .status(RobotStatus.EN_ROUTE)
+                .battery(80.0f)
+                .build();
+
+        when(simulationService.assignRoute(eq(robotId), any())).thenReturn(robot);
+
+        mockMvc.perform(post("/api/simulation/robots/{robotId}/route", robotId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                  "origin": {"latitude": 40.6300, "longitude": -8.6500},
+                                  "destination": {"latitude": 40.6480, "longitude": -8.6500},
+                                  "totalDistanceKm": 2.0
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(robotId.toString()))
+                .andExpect(jsonPath("$.name").value("R-01"))
+                .andExpect(jsonPath("$.status").value("EN_ROUTE"));
+    }
 }
