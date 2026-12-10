@@ -2,6 +2,7 @@ package com.tahelaev.tahelaev.controller;
 
 import com.tahelaev.tahelaev.dto.RobotCreateRequestDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
+import com.tahelaev.tahelaev.dto.RobotLifecycleLogDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotMalfunctionRequestDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
@@ -73,6 +74,19 @@ public class RobotController {
         return ResponseEntity.ok(robotService.updateLifecycle(robotId, fleetId, request));
     }
 
+    @GetMapping("/fleet/{fleetId}/{robotId}/lifecycle/allowed-transitions")
+    public ResponseEntity<List<RobotLifecycle>> getAllowedLifecycleTransitions(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.getAllowedLifecycleTransitions(robotId, fleetId));
+    }
+
+    @GetMapping("/fleet/{fleetId}/{robotId}/lifecycle/history")
+    public ResponseEntity<List<RobotLifecycleLogDto>> getLifecycleHistory(
+            @PathVariable UUID fleetId,
+            @PathVariable UUID robotId) {
+        return ResponseEntity.ok(robotService.getLifecycleHistory(robotId, fleetId));
+    }
 
     @DeleteMapping("/fleet/{fleetId}/{robotId}")
     public ResponseEntity<Void> deleteRobot(@PathVariable UUID fleetId, @PathVariable UUID robotId) {

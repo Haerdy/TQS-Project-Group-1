@@ -4,10 +4,12 @@ import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
+import com.tahelaev.tahelaev.domain.RobotLifecycleLog;
 import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.dto.LocationDto;
 import com.tahelaev.tahelaev.dto.RobotCreateRequestDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
+import com.tahelaev.tahelaev.dto.RobotLifecycleLogDto;
 import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
@@ -18,17 +20,22 @@ import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class RobotService {
 
     private static final String TYPE_REFRIGERATED = "REFRIGERATED";
@@ -52,6 +59,12 @@ public class RobotService {
     private final RobotRepository robotRepository;
     private final FleetRepository fleetRepository;
     private final AlertService alertService;
+    @Autowired
+    private RobotLifecycleLogRepository robotLifecycleLogRepository;
+
+    public void setRobotLifecycleLogRepository(RobotLifecycleLogRepository robotLifecycleLogRepository) {
+        this.robotLifecycleLogRepository = robotLifecycleLogRepository;
+    }
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {
@@ -125,7 +138,46 @@ public class RobotService {
         robot = robotRepository.save(robot);
         updateFleetRobotCounts(robot.getFleet());
 
+        String actor = request.getChangedBy() != null && !request.getChangedBy().isBlank()
+                ? request.getChangedBy().trim()
+                : "system";
+        LocalDateTime changedAt = LocalDateTime.now();
+        if (robotLifecycleLogRepository != null) {
+            robotLifecycleLogRepository.save(RobotLifecycleLog.builder()
+                    .robot(robot)
+                    .fromLifecycle(current)
+                    .toLifecycle(next)
+                    .changedBy(actor)
+                    .changedAt(changedAt)
+                    .build());
+        }
+        log.info("Robot {} ({}) lifecycle changed from {} to {} by {} at {}",
+                robot.getName(), robot.getId(), current, next, actor, changedAt);
+
         return toDto(robot);
+    }
+
+    @Transactional(readOnly = true)
+    public List<RobotLifecycle> getAllowedLifecycleTransitions(UUID robotId, UUID fleetId) {
+        Robot robot = robotRepository.findByIdAndFleetId(robotId, fleetId)
+                .orElseThrow(() -> new ResourceNotFoundException(ROBOT_NOT_FOUND));
+        return robot.getLifecycle().getAllowedNextStates();
+    }
+
+    @Transactional(readOnly = true)
+    public List<RobotLifecycleLogDto> getLifecycleHistory(UUID robotId, UUID fleetId) {
+        robotRepository.findByIdAndFleetId(robotId, fleetId)
+                .orElseThrow(() -> new ResourceNotFoundException(ROBOT_NOT_FOUND));
+        return robotLifecycleLogRepository.findByRobotIdOrderByChangedAtDesc(robotId).stream()
+                .map(entry -> RobotLifecycleLogDto.builder()
+                        .id(entry.getId())
+                        .robotId(entry.getRobot().getId())
+                        .fromLifecycle(entry.getFromLifecycle())
+                        .toLifecycle(entry.getToLifecycle())
+                        .changedBy(entry.getChangedBy())
+                        .changedAt(entry.getChangedAt())
+                        .build())
+                .toList();
     }
 
     @Transactional
