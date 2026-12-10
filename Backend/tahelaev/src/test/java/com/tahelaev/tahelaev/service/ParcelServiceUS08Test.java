@@ -135,6 +135,73 @@ class ParcelServiceUS08Test {
                 .isInstanceOf(ForbiddenOperationException.class);
     }
 
+    @Test
+    @Requirement("TG-15")
+    void getParcelByTrackingCodeForUser_allowsTheOwningEndUserAndMatchingHospitalAdmin() {
+        parcel.setTrackingCode("TL-OWNER");
+        SystemAdmin admin = SystemAdmin.builder().id(UUID.randomUUID()).fleet(fleet).build();
+        when(parcelRepository.findByTrackingCode("TL-OWNER")).thenReturn(Optional.of(parcel));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+        when(userRepository.findById(admin.getId())).thenReturn(Optional.of(admin));
+
+        assertThat(parcelService.getParcelByTrackingCodeForUser("TL-OWNER", owner.getId()).getId()).isEqualTo(7L);
+        assertThat(parcelService.getParcelByTrackingCodeForUser("TL-OWNER", admin.getId()).getId()).isEqualTo(7L);
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void getParcelByTrackingCodeForUser_hidesUnrelatedOrUnassignedOrdersFromEndUsers() {
+        EndUser neighbour = EndUser.builder().id(UUID.randomUUID()).name("Rui").fleet(fleet).build();
+        Parcel unassigned = Parcel.builder().id(8L).trackingCode("TL-UNASSIGNED").fleet(fleet).build();
+        when(parcelRepository.findByTrackingCode("TL-OTHER")).thenReturn(Optional.of(parcel));
+        when(parcelRepository.findByTrackingCode("TL-UNASSIGNED")).thenReturn(Optional.of(unassigned));
+        when(userRepository.findById(neighbour.getId())).thenReturn(Optional.of(neighbour));
+        when(userRepository.findById(owner.getId())).thenReturn(Optional.of(owner));
+
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-OTHER", neighbour.getId()))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-UNASSIGNED", owner.getId()))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void getParcelByTrackingCodeForUser_hidesOrdersWhenAdminOrParcelHasNoMatchingFleet() {
+        Fleet otherFleet = Fleet.builder().id(UUID.randomUUID()).fleetName("Hospital Beta").build();
+        SystemAdmin otherAdmin = SystemAdmin.builder().id(UUID.randomUUID()).fleet(otherFleet).build();
+        SystemAdmin unassignedAdmin = SystemAdmin.builder().id(UUID.randomUUID()).build();
+        Parcel unassigned = Parcel.builder().id(8L).trackingCode("TL-NO-FLEET").endUser(owner).build();
+        when(parcelRepository.findByTrackingCode("TL-MISMATCH")).thenReturn(Optional.of(parcel));
+        when(parcelRepository.findByTrackingCode("TL-NO-FLEET")).thenReturn(Optional.of(unassigned));
+        when(userRepository.findById(otherAdmin.getId())).thenReturn(Optional.of(otherAdmin));
+        when(userRepository.findById(unassignedAdmin.getId())).thenReturn(Optional.of(unassignedAdmin));
+
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-MISMATCH", otherAdmin.getId()))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-NO-FLEET", otherAdmin.getId()))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-MISMATCH", unassignedAdmin.getId()))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void getParcelByTrackingCodeForUser_returnsNotFoundForMissingParcelOrCallerAndForbidsOtherRoles() {
+        PlatformManager manager = PlatformManager.builder().id(UUID.randomUUID()).build();
+        when(parcelRepository.findByTrackingCode("TL-MISSING")).thenReturn(Optional.empty());
+        when(parcelRepository.findByTrackingCode("TL-EXISTS")).thenReturn(Optional.of(parcel));
+        when(userRepository.findById(manager.getId())).thenReturn(Optional.of(manager));
+
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-MISSING", manager.getId()))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+        UUID missingCallerId = UUID.randomUUID();
+        when(userRepository.findById(missingCallerId)).thenReturn(Optional.empty());
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-EXISTS", missingCallerId))
+                .isInstanceOf(ResourceNotFoundException.class).hasMessage("Order not found");
+        assertThatThrownBy(() -> parcelService.getParcelByTrackingCodeForUser("TL-EXISTS", manager.getId()))
+                .isInstanceOf(ForbiddenOperationException.class);
+    }
+
     @ParameterizedTest(name = "{0} -> {1}")
     @CsvSource(delimiter = '|', value = {
             "CREATED    | ",

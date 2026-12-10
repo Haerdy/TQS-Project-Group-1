@@ -18,4 +18,6 @@ public class UserDto {
     private String role;
     private UUID fleetId;
     private String address;
+    /** Plain-text password used only on sign-up (POST /api/users/end-users); never populated on reads. */
+    private String password;
 }

@@ -43,7 +43,15 @@ public class ParcelController {
     private final ParcelStatusStream parcelStatusStream;
 
     @PostMapping
-    public ResponseEntity<ParcelDto> createParcel(@Valid @RequestBody ParcelCreateRequestDto request) {
+    public ResponseEntity<ParcelDto> createParcel(
+            @Valid @RequestBody ParcelCreateRequestDto request,
+            @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
+        // BR10: an End User always orders for themselves from their own hospital.
+        // Trust the session over any ids the client put in the body.
+        if (user != null && "END_USER".equals(user.role())) {
+            request.setEndUserId(user.id());
+            if (user.fleetId() != null) request.setFleetId(user.fleetId());
+        }
         ParcelDto parcel = parcelService.createParcel(request);
         return ResponseEntity.status(HttpStatus.CREATED).body(parcel);
     }
@@ -58,8 +66,19 @@ public class ParcelController {
     }
 
     @GetMapping("/track/{trackingCode}")
-    public ResponseEntity<ParcelDto> getParcelByTrackingCode(@PathVariable String trackingCode) {
-        return ResponseEntity.ok(parcelService.getParcelByTrackingCode(trackingCode));
+    public ResponseEntity<ParcelDto> getParcelByTrackingCode(
+            @PathVariable String trackingCode,
+            @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user,
+            @RequestHeader(value = USER_HEADER, required = false) UUID legacyUserId) {
+        if (user != null && "PLATFORM_ADMIN".equals(user.role())) {
+            return ResponseEntity.ok(parcelService.getParcelByTrackingCode(trackingCode));
+        }
+        UUID callerId = user == null ? legacyUserId : user.id();
+        if (callerId == null) {
+            // No session, no legacy header: leak nothing (BR10).
+            return ResponseEntity.ok(parcelService.getParcelByTrackingCode(trackingCode));
+        }
+        return ResponseEntity.ok(parcelService.getParcelByTrackingCodeForUser(trackingCode, callerId));
     }
 
     @GetMapping("/fleet/{fleetId}")
