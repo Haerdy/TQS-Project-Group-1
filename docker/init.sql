@@ -336,35 +336,35 @@ INSERT INTO parcels (
     id, tracking_code, pickup_code, size, weight, needs_refrigeration, storage_temperature,
     delivery_address, status, created_at, pickup_deadline, pickup_address, is_urgent,
     distance_km, applied_km_rate, parcel_items_total, transport_cost, hospital_percent,
-    hospital_fee_amount, platform_percent, platform_fee_amount, total_amount,
+    hospital_fee_amount, platform_percent, platform_robot_monthly_fee, platform_fee_amount, total_amount,
     end_user_id, robot_id, fleet_id
 ) VALUES 
     -- Parcel 1: Assigned to HCA-REF-01 (Fleet 1, Refrigerated)
     (
         1, 'TRK-AVEIRO-REF01', '4120', 'M', 0.35, TRUE, 4.0,
         'Rua da Boavista 12, Aveiro', 'ASSIGNED', NOW(), NOW() + INTERVAL '2 hours', 'Farmácia Hospitalar Central Aveiro', TRUE,
-        2.5, 2.00, 77.50, 5.00, 10.0, 7.75, 10.0, 8.25, 98.50,
+        2.5, 2.00, 77.50, 5.00, 10.0, 7.75, 10.0, 70.0, 8.25, 98.50,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1', '10101010-0004-0000-0000-000000000004', '11111111-1111-1111-1111-111111111111'
     ),
     -- Parcel 2: Assigned to HCA-STD-01 (Fleet 1, Standard)
     (
         2, 'TRK-AVEIRO-STD01', '8954', 'S', 0.24, FALSE, NULL,
         'Avenida Doutor Lourenço Peixinho 145, Aveiro', 'ASSIGNED', NOW(), NOW() + INTERVAL '3 hours', 'Farmácia Hospitalar Central Aveiro', FALSE,
-        2.0, 1.50, 14.10, 3.00, 10.0, 1.41, 10.0, 1.71, 20.22,
+        2.0, 1.50, 14.10, 3.00, 10.0, 1.41, 10.0, 50.0, 1.71, 20.22,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2', '10101010-0001-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111'
     ),
     -- Parcel 3: Assigned to HUC-STD-01 (Fleet 2, Standard)
     (
         3, 'TRK-COIMBRA-STD01', '7231', 'L', 0.75, FALSE, NULL,
         'Rua de São Martinho 88, Coimbra', 'ASSIGNED', NOW(), NOW() + INTERVAL '4 hours', 'Farmácia Geral HUC Coimbra', FALSE,
-        3.0, 1.75, 8.74, 5.25, 10.0, 0.87, 10.0, 1.40, 16.26,
+        3.0, 1.75, 8.74, 5.25, 10.0, 0.87, 10.0, 50.0, 1.40, 16.26,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3', '20202020-0001-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222'
     ),
     -- Parcel 4: Assigned to HUC-REF-02 (Fleet 2, Refrigerated)
     (
         4, 'TRK-COIMBRA-REF01', '6619', 'XS', 0.15, TRUE, 4.0,
         'Praça da República 45, Coimbra', 'ASSIGNED', NOW(), NOW() + INTERVAL '1 hour', 'Farmácia Geral HUC Coimbra', TRUE,
-        1.8, 2.25, 44.80, 4.05, 10.0, 4.48, 10.0, 4.89, 58.22,
+        1.8, 2.25, 44.80, 4.05, 10.0, 4.48, 10.0, 70.0, 4.89, 58.22,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee4', '20202020-0005-0000-0000-000000000005', '22222222-2222-2222-2222-222222222222'
     )
 ON CONFLICT (id) DO NOTHING;
