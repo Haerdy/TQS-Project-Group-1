@@ -59,6 +59,10 @@ public class RobotService {
     private static final float SAFE_MAX_TEMP_C = 8.0f;
     private static final float DEFAULT_TARGET_TEMP_C = 4.0f;
 
+    public static boolean isTemperatureInSafeRange(float temperatureC) {
+        return temperatureC >= SAFE_MIN_TEMP_C && temperatureC <= SAFE_MAX_TEMP_C;
+    }
+
     private final RobotRepository robotRepository;
     private final FleetRepository fleetRepository;
     private final AlertService alertService;

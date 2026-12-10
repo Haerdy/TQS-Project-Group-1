@@ -407,4 +407,48 @@ class AlertServiceTest {
         assertEquals(AlertType.ROBOT_FAILURE, alert.get().getType());
         assertEquals("Robot failure: R-02 (Motor stall)", alert.get().getMessage());
     }
+
+    @Test
+    @DisplayName("US5: Creating an alert persists it with the configured timestamp")
+    void createAlertPersistsAlertWithTimestamp() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder().id(robotId).name("R-01").fleet(fleet).build();
+        when(fleetRepository.findById(fleetId)).thenReturn(Optional.of(fleet));
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> {
+            Alert alert = inv.getArgument(0);
+            alert.setId(UUID.randomUUID());
+            return alert;
+        });
+
+        Alert created = alertService.createAlert(
+                fleetId, robotId, AlertType.ROBOT_FAILURE, "Robot failure: R-01", 0.0f);
+
+        assertNotNull(created.getId());
+        assertEquals(LocalDateTime.of(2026, 11, 15, 10, 41), created.getTime());
+        assertEquals(AlertType.ROBOT_FAILURE, created.getType());
+        assertFalse(created.isAcknowledged());
+    }
+
+    @Test
+    @DisplayName("US5: Fleet alerts can be filtered to unacknowledged alerts")
+    void getAlertsByFleetFiltersUnacknowledgedAlerts() {
+        Alert alert = Alert.builder()
+                .id(UUID.randomUUID())
+                .fleet(fleet)
+                .type(AlertType.LOW_BATTERY)
+                .message("Low battery: R-01 (19 %)")
+                .value(19.0f)
+                .acknowledged(false)
+                .build();
+        when(fleetRepository.existsById(fleetId)).thenReturn(true);
+        when(alertRepository.findByFleetIdAndAcknowledgedOrderByTimeDesc(fleetId, false))
+                .thenReturn(List.of(alert));
+
+        List<AlertDto> result = alertService.getAlertsByFleet(fleetId, true);
+
+        assertEquals(1, result.size());
+        assertEquals(AlertType.LOW_BATTERY, result.get(0).getType());
+        assertFalse(result.get(0).isAcknowledged());
+    }
 }
