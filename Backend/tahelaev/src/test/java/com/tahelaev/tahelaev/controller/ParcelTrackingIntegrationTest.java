@@ -14,6 +14,7 @@ import com.tahelaev.tahelaev.repository.EndUserRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -36,7 +38,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * US08 through the HTTP API. Not transactional: status events are sent after commit, as in production.
- * Every test creates its own hospital, so no cleanup is needed.
+ * Every test creates its own hospital and deletes it afterwards, so nothing leaks into other tests
+ * that share the same database (e.g. reports that list every hospital).
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -63,6 +66,19 @@ class ParcelTrackingIntegrationTest {
         String suffix = UUID.randomUUID().toString();
         fleet = fleetRepository.save(Fleet.builder().fleetName("Hospital Alfa " + suffix).build());
         owner = endUser("owner-" + suffix);
+    }
+
+    @AfterEach
+    void tearDown() {
+        UUID fleetId = fleet.getId();
+        List<Robot> robots = robotRepository.findByFleetId(fleetId);
+        robots.forEach(robot -> robot.setCurrentParcel(null));
+        robots = robotRepository.saveAll(robots);
+        // Status history and items are removed with their parcel (cascade).
+        parcelRepository.deleteAll(parcelRepository.findByFleetId(fleetId));
+        robotRepository.deleteAll(robots);
+        endUserRepository.deleteAll(endUserRepository.findByFleetId(fleetId));
+        fleetRepository.deleteById(fleetId);
     }
 
     @Test
