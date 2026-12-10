@@ -1,3 +1,4 @@
+@US06 @BR3 @BR4 @BR10
 Feature: Delivery order management
   As an End User
   I want to put several medicines into one order, choose where it is picked up and where it goes, and mark it urgent

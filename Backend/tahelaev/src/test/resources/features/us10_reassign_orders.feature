@@ -1,3 +1,4 @@
+@US10 @BR10
 Feature: Reassign orders on failure or by hand
   As a System Admin
   I want orders reassigned automatically when their robot fails before pickup, and to reassign or reprioritize orders myself
