@@ -2,28 +2,35 @@ package com.tahelaev.e2e.support;
 
 import java.util.Arrays;
 
-/**
- * Demo accounts seeded by docker/init.sql and offered on the frontend's sign-in screen (Frontend/src/seed.js).
- * There is no login endpoint yet (US02), so choosing a persona is how a user signs in.
- */
+/** Demo accounts seeded by docker/init.sql. They all sign in with {@link E2eConfig#PASSWORD}. */
 public enum Persona {
 
-    MARIA_SILVA("Maria Silva", "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1", Hospital.AVEIRO, "Rua da Boavista 12, Aveiro"),
-    ANA_PEREIRA("Ana Pereira", "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3", Hospital.COIMBRA, "Rua de São Martinho 88, Coimbra"),
-    ADMIN_AVEIRO("System Admin Aveiro", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Hospital.AVEIRO, null),
-    ADMIN_COIMBRA("System Admin Coimbra", "cccccccc-cccc-cccc-cccc-cccccccccccc", Hospital.COIMBRA, null),
-    PLATFORM_ADMIN("Platform Admin", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", null, null);
+    MARIA_SILVA("Maria Silva", "enduser1@email.com", "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1", Hospital.AVEIRO,
+            "Rua da Boavista 12, Aveiro"),
+    ANA_PEREIRA("Ana Pereira", "enduser3@email.com", "eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3", Hospital.COIMBRA,
+            "Rua de São Martinho 88, Coimbra"),
+    ADMIN_AVEIRO("System Admin Aveiro", "sysadmin@email.com", "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", Hospital.AVEIRO, null),
+    ADMIN_COIMBRA("System Admin Coimbra", "sysadmin2@email.com", "cccccccc-cccc-cccc-cccc-cccccccccccc", Hospital.COIMBRA,
+            null),
+    PLATFORM_ADMIN("Platform Admin", "plataformmanager@email.com", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", null, null);
 
     public final String displayName;
+    public final String email;
     public final String id;
     public final Hospital hospital;
     public final String address;
 
-    Persona(String displayName, String id, Hospital hospital, String address) {
+    Persona(String displayName, String email, String id, Hospital hospital, String address) {
         this.displayName = displayName;
+        this.email = email;
         this.id = id;
         this.hospital = hospital;
         this.address = address;
+    }
+
+    /** The System Admin of a hospital, who dispatches its orders and manages its robots. */
+    public static Persona adminOf(Hospital hospital) {
+        return hospital == Hospital.AVEIRO ? ADMIN_AVEIRO : ADMIN_COIMBRA;
     }
 
     public static Persona named(String displayName) {
@@ -43,6 +50,13 @@ public enum Persona {
         Hospital(String fleetId, String pharmacy) {
             this.fleetId = fleetId;
             this.pharmacy = pharmacy;
+        }
+
+        public static Hospital withFleetId(String fleetId) {
+            return Arrays.stream(values())
+                    .filter(h -> h.fleetId.equals(fleetId))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("No seeded hospital with fleet " + fleetId));
         }
     }
 }

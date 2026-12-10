@@ -28,6 +28,7 @@ public class OrderSteps {
 
     private final Map<Medicine, Integer> cart = new HashMap<>();
     private double previewedTotal;
+    private String destination;
     private String trackingCode;
     private String pickupCode;
     /** An order arranged through the back door, by persona name. */
@@ -53,6 +54,12 @@ public class OrderSteps {
     public void iAddTwoMedicines(int firstQuantity, String first, int secondQuantity, String second) {
         iAddToMyCart(firstQuantity, first);
         iAddToMyCart(secondQuantity, second);
+    }
+
+    @When("I have it delivered to {string}")
+    public void iHaveItDeliveredTo(String address) {
+        destination = address;
+        newOrder.deliverTo(address);
     }
 
     @When("I confirm the order at the price shown")
@@ -93,7 +100,7 @@ public class OrderSteps {
      * Checked through the back door: what was stored is the requirement (US06), and the price frozen at
      * confirmation must be the one the patient agreed to (US07).
      */
-    @Then("the order is stored for me with those medicines, a total weight of {double} kg and the price I was shown")
+    @Then("the order is stored for me with those medicines and that destination, a total weight of {double} kg and the price I was shown")
     public void theOrderIsStored(double weightKg) {
         Persona me = Persona.MARIA_SILVA;
         JsonObject stored = World.backDoor().orderByTrackingCode(me, trackingCode);
@@ -110,6 +117,7 @@ public class OrderSteps {
                 () -> assertEquals(me.id, stored.get("endUserId").getAsString(), "owner"),
                 () -> assertEquals(pickupCode, stored.get("pickupCode").getAsString(), "pickup code"),
                 () -> assertEquals(expectedItems, storedItems, "medicines"),
+                () -> assertEquals(destination, stored.get("deliveryAddress").getAsString(), "destination"),
                 () -> assertEquals(weightKg, stored.get("weight").getAsDouble(), 0.001, "total weight"),
                 () -> assertEquals(previewedTotal,
                         stored.getAsJsonObject("deliveryCost").get("totalAmount").getAsDouble(), 0.005,

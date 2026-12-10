@@ -37,6 +37,7 @@ Options, as `-D` properties or environment variables:
 | `e2e.baseUrl`   | `E2E_BASE_URL`  | `http://localhost` | where the frontend runs                       |
 | `e2e.headless`  | `E2E_HEADLESS`  | `true`             | `false` opens a browser window                |
 | `e2e.slowMo`    | `E2E_SLOW_MO`   | `0`                | milliseconds to wait before each action       |
+| `e2e.password`  | `E2E_PASSWORD`  | `password`         | password of the demo accounts in `init.sql`   |
 
 Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feature:
 `./mvnw verify -Dcucumber.features=src/test/resources/features/us06_place_order.feature`.
@@ -47,8 +48,11 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
   about (an order that already exists) is created through the REST API (`support/BackDoor`). What the scenario is
   about is done in the browser. A `Then` checks the browser for what the user must see and the API for what must
   have been stored.
-- **Page objects** (`pages/`) hold the locators; the steps (`steps/`) read like the scenarios. Signing in is in
-  `SignInPage` only, so real authentication (US02) changes one class.
+- **Page objects** (`pages/`) hold the locators; the steps (`steps/`) read like the scenarios. Users sign in with
+  the seeded demo accounts (`support/Persona`), through the form in `SignInPage`.
+- **The back door signs in too.** The API needs a session and checks role and hospital (US02, BR10), so each
+  call is made as the user allowed to make it: the patient places and reads her orders, her hospital's System
+  Admin dispatches them and moves them on.
 - **User-facing locators** (role, label, text) first, as a user or a screen reader finds the element.
 - **No sleeps.** Playwright waits for elements, and its assertions retry until their timeout.
 - **Isolation.** Every scenario gets a new browser context (no signed-in persona or local storage carried over)

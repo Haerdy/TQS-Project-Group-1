@@ -34,6 +34,10 @@ public class NewOrderPage {
         }
     }
 
+    public void deliverTo(String destination) {
+        page.getByLabel("Destination").fill(destination);
+    }
+
     public Locator confirmButton() {
         return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Confirm order"));
     }

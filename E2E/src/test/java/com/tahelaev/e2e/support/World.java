@@ -1,6 +1,5 @@
 package com.tahelaev.e2e.support;
 
-import com.microsoft.playwright.APIRequestContext;
 import com.microsoft.playwright.Browser;
 import com.microsoft.playwright.BrowserContext;
 import com.microsoft.playwright.BrowserType;
@@ -32,8 +31,7 @@ public final class World {
         browser = playwright.chromium().launch(new BrowserType.LaunchOptions()
                 .setHeadless(E2eConfig.HEADLESS)
                 .setSlowMo(E2eConfig.SLOW_MO));
-        APIRequestContext api = playwright.request().newContext();
-        backDoor = new BackDoor(api, E2eConfig.BASE_URL);
+        backDoor = new BackDoor(playwright, E2eConfig.BASE_URL);
     }
 
     @AfterAll
