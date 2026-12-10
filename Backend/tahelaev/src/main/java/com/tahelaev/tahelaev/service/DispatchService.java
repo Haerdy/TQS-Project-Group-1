@@ -27,6 +27,8 @@ import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
+import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -34,6 +36,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.context.annotation.Lazy;
 
 @Service
 @RequiredArgsConstructor
@@ -56,6 +59,9 @@ public class DispatchService {
     private final DispatchOverrideLogRepository dispatchOverrideLogRepository;
     private final RobotService robotService;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
+    @Lazy
+    @Autowired(required = false)
+    private FleetCommandPort fleetCommandPort;
 
     /**
      * Attempts to automatically match and assign a created order to the best eligible robot (US09, BR1-BR4).
