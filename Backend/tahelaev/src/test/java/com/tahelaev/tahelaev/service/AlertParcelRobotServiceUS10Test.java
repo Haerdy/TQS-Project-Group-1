@@ -21,13 +21,19 @@ import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
-import org.mockito.Mock; //
+import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -52,13 +58,27 @@ class AlertParcelRobotServiceUS10Test {
     @Mock
     private RobotRepository robotRepository;
 
+    @Mock
+    private ParcelRepository parcelRepository;
+
+    @Mock
+    private SystemAdminRepository systemAdminRepository;
+
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
+
+    @Spy
+    private Clock clock = Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC);
+
     @InjectMocks
     private AlertService alertService;
 
     @InjectMocks
     private ParcelService parcelService;
 
-    private final RobotService robotService = new RobotService(null, null, null);
+    private final RobotService robotService = new RobotService(
+            null, null, null, null, null, null,
+            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC));
 
     @Test
     @Requirement("TG-17")

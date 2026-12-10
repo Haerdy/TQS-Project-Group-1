@@ -22,6 +22,8 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BadRequestException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
+import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,6 +35,9 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -66,6 +71,15 @@ class SimulationServiceTest {
     @Mock
     private DispatchService dispatchService;
 
+    @Mock
+    private RobotLifecycleLogRepository robotLifecycleLogRepository;
+
+    @Mock
+    private ParcelRepository parcelRepository;
+
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
+
     private RobotService robotService;
     private SimulationService simulationService;
 
@@ -74,7 +88,14 @@ class SimulationServiceTest {
 
     @BeforeEach
     void setUp() {
-        robotService = new RobotService(robotRepository, fleetRepository, alertService);
+        robotService = new RobotService(
+                robotRepository,
+                fleetRepository,
+                alertService,
+                robotLifecycleLogRepository,
+                parcelRepository,
+                liveUpdatePublisher,
+                Clock.fixed(Instant.parse("2026-11-15T10:41:00Z"), ZoneId.of("UTC")));
         simulationService = new SimulationService(robotRepository, robotService, alertService, dispatchService);
         fleetAlphaId = UUID.randomUUID();
         fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").build();

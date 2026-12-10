@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
@@ -13,28 +14,36 @@ import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
+import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -57,7 +66,16 @@ class RobotServiceTest {
     @Mock
     private AlertService alertService;
 
-    @InjectMocks
+    @Mock
+    private RobotLifecycleLogRepository robotLifecycleLogRepository;
+
+    @Mock
+    private ParcelRepository parcelRepository;
+
+    @Mock
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
+
+    private Clock fixedClock;
     private RobotService robotService;
 
     private UUID fleetAlphaId;
@@ -67,6 +85,16 @@ class RobotServiceTest {
 
     @BeforeEach
     void setUp() {
+        fixedClock = Clock.fixed(Instant.parse("2026-11-15T10:15:00Z"), ZoneOffset.UTC);
+        robotService = new RobotService(
+                robotRepository,
+                fleetRepository,
+                alertService,
+                robotLifecycleLogRepository,
+                parcelRepository,
+                liveUpdatePublisher,
+                fixedClock
+        );
         fleetAlphaId = UUID.randomUUID();
         fleetBetaId = UUID.randomUUID();
         fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").robots(new ArrayList<>()).build();
@@ -645,5 +673,101 @@ class RobotServiceTest {
         UUID missingId = UUID.randomUUID();
         when(robotRepository.findByIdAndFleetId(missingId, fleetAlphaId)).thenReturn(Optional.empty());
         assertThrows(ResourceNotFoundException.class, () -> robotService.getRobotById(missingId, fleetAlphaId));
+    }
+
+    // -------------------------------------------------------------------------
+    // US11 Live Fleet Controls & Telemetry Tests
+    // -------------------------------------------------------------------------
+
+    @Test
+    @DisplayName("US11: Paused robot stops moving on telemetry updates and broadcasts pause event")
+    void pauseRobot_stopsMovementAndPublishesLiveEvent() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-01").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .location(new Location(40.6300, -8.6500)).mileageKm(5.0f).battery(80.0f)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.of(robot));
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RobotDto paused = robotService.pauseRobot(robotId, fleetAlphaId);
+        assertEquals(RobotStatus.PAUSED, paused.getStatus());
+        assertEquals(LocalDateTime.of(2026, 11, 15, 10, 15), paused.getPausedAt());
+        verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-paused"), eq(paused));
+
+        RobotDto afterTelemetry = robotService.updateTelemetry(robotId, RobotTelemetryDto.builder()
+                .location(new LocationDto(40.9999, -8.9999))
+                .mileageDeltaKm(2.0f)
+                .battery(75.0f)
+                .build());
+
+        assertEquals(RobotStatus.PAUSED, afterTelemetry.getStatus());
+        assertEquals(40.6300, afterTelemetry.getLocation().getLatitude());
+        assertEquals(-8.6500, afterTelemetry.getLocation().getLongitude());
+        assertEquals(5.0f, afterTelemetry.getMileageKm());
+        assertEquals(75.0f, afterTelemetry.getBattery());
+        verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-telemetry"), eq(afterTelemetry));
+    }
+
+    @Test
+    @DisplayName("US11: Resuming a paused robot recalculates ETA by pause duration and estimates ETA when missing")
+    void resumeRobot_recalculatesEtaAndPublishesLiveEvent() {
+        UUID robotId = UUID.randomUUID();
+        Parcel parcel = Parcel.builder()
+                .id(100L).trackingCode("O-100").status(ParcelStatus.IN_TRANSIT)
+                .eta(LocalDateTime.of(2026, 11, 15, 10, 30)).build();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-01").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.PAUSED)
+                .pausedAt(LocalDateTime.of(2026, 11, 15, 10, 8))
+                .currentParcel(parcel)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RobotDto resumed = robotService.resumeRobot(robotId, fleetAlphaId);
+
+        assertEquals(RobotStatus.EN_ROUTE, resumed.getStatus());
+        assertNull(resumed.getPausedAt());
+        assertEquals(LocalDateTime.of(2026, 11, 15, 10, 37), parcel.getEta());
+        assertEquals(LocalDateTime.of(2026, 11, 15, 10, 37), resumed.getCurrentParcelEta());
+        verify(parcelRepository).save(parcel);
+        verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-resumed"), eq(resumed));
+
+        // When ETA is null, estimate from distance and speed
+        Parcel noEtaParcel = Parcel.builder()
+                .id(101L).trackingCode("O-101").status(ParcelStatus.IN_TRANSIT)
+                .deliveryCost(DeliveryCost.builder().distanceKm(5.0f).build()).build();
+        robot.setStatus(RobotStatus.PAUSED);
+        robot.setPausedAt(LocalDateTime.of(2026, 11, 15, 10, 10));
+        robot.setCurrentParcel(noEtaParcel);
+
+        RobotDto resumed2 = robotService.resumeRobot(robotId, fleetAlphaId);
+        assertEquals(RobotStatus.EN_ROUTE, resumed2.getStatus());
+        assertEquals(LocalDateTime.of(2026, 11, 15, 10, 30), noEtaParcel.getEta());
+    }
+
+    @Test
+    @DisplayName("US11: Returning to base flag clears when robot arrives IDLE at base")
+    void updateTelemetry_returningToBaseClearsWhenIdle() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-01").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(60.0f).returningToBase(true)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+
+        when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        RobotDto updated = robotService.updateTelemetry(
+                robotId, RobotTelemetryDto.builder().status(RobotStatus.IDLE).build());
+
+        assertEquals(RobotStatus.IDLE, updated.getStatus());
+        assertFalse(updated.isReturningToBase());
     }
 }

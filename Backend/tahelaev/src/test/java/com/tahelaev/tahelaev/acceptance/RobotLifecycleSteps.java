@@ -11,10 +11,12 @@ import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.service.AlertService;
+import com.tahelaev.tahelaev.service.FleetLiveUpdatePublisher;
 import com.tahelaev.tahelaev.service.RobotService;
 import io.cucumber.java.Before;
 import io.cucumber.java.en.Given;
@@ -22,6 +24,9 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 import org.mockito.ArgumentCaptor;
 
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
@@ -53,8 +58,15 @@ public class RobotLifecycleSteps {
         robotLifecycleLogRepository = mock(RobotLifecycleLogRepository.class);
         fleetRepository = mock(FleetRepository.class);
         alertService = mock(AlertService.class);
-        robotService = new RobotService(robotRepository, fleetRepository, alertService);
-        robotService.setRobotLifecycleLogRepository(robotLifecycleLogRepository);
+        robotService = new RobotService(
+                robotRepository,
+                fleetRepository,
+                alertService,
+                robotLifecycleLogRepository,
+                mock(ParcelRepository.class),
+                mock(FleetLiveUpdatePublisher.class),
+                Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC)
+        );
         resultDto = null;
         caughtException = null;
         allowedTransitions = null;
