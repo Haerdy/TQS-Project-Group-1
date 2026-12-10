@@ -199,9 +199,12 @@ CREATE TABLE IF NOT EXISTS dispatch_override_logs (
 -- Fleet 2:          22222222-2222-2222-2222-222222222222 (Hospital Universitário de Coimbra)
 -- End Users 1..5:   eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1..5
 
+-- Every demo account below signs in with the password "password"; the column holds its bcrypt hash.
+-- To change it, generate a new hash (e.g. with Spring's BCryptPasswordEncoder) and replace all of them.
+
 -- A. Insert Platform Manager
 INSERT INTO users (id, name, email, password)
-VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Platform Admin', 'plataformmanager@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy')
+VALUES ('aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa', 'Platform Admin', 'plataformmanager@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO platform_managers (id)
@@ -215,8 +218,8 @@ ON CONFLICT (id) DO NOTHING;
 -- B. Insert System Admins
 INSERT INTO users (id, name, email, password)
 VALUES 
-    ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'System Admin Aveiro', 'sysadmin@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'),
-    ('cccccccc-cccc-cccc-cccc-cccccccccccc', 'System Admin Coimbra', 'sysadmin2@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy')
+    ('bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'System Admin Aveiro', 'sysadmin@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu'),
+    ('cccccccc-cccc-cccc-cccc-cccccccccccc', 'System Admin Coimbra', 'sysadmin2@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO system_admins (id)
@@ -242,11 +245,11 @@ ON CONFLICT (id) DO NOTHING;
 -- E. Insert 5 End Users
 INSERT INTO users (id, name, email, password)
 VALUES 
-    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1', 'Maria Silva', 'enduser1@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'),
-    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2', 'João Santos', 'enduser2@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'),
-    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3', 'Ana Pereira', 'enduser3@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'),
-    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee4', 'Carlos Ferreira', 'enduser4@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy'),
-    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee5', 'Beatriz Costa', 'enduser5@email.com', '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy')
+    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1', 'Maria Silva', 'enduser1@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu'),
+    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2', 'João Santos', 'enduser2@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu'),
+    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3', 'Ana Pereira', 'enduser3@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu'),
+    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee4', 'Carlos Ferreira', 'enduser4@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu'),
+    ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee5', 'Beatriz Costa', 'enduser5@email.com', '$2a$10$Hc0LeIaC4yOqG2SdLjd9MOYsRbq8rRDWiVgkoUK.aOsQC4uCumtcu')
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO end_users (id, address, fleet_id)
