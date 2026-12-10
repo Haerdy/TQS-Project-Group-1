@@ -9,6 +9,7 @@ import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.GlobalExceptionHandler;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.RobotService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -43,6 +44,9 @@ class RobotControllerTest {
 
     @MockitoBean
     private RobotService robotService;
+
+    @MockitoBean
+    private DispatchService dispatchService;
 
     @Test
     void registerRobot_invalidPayloadCapacity_returns400WithExactMessage() throws Exception {

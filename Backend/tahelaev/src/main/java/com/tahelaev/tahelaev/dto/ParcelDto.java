@@ -32,6 +32,7 @@ public class ParcelDto {
     private String pickupAddress;
     @JsonProperty("isUrgent")
     private boolean isUrgent;
+    private String failureReason;
     private DeliveryCostDto deliveryCost;
     private UUID endUserId;
     private UUID robotId;

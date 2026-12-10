@@ -93,6 +93,9 @@ public class Parcel {
     @Builder.Default
     private boolean isUrgent = false;
 
+    @Column(name = "failure_reason")
+    private String failureReason;
+
     @Embedded
     private DeliveryCost deliveryCost;
 
@@ -100,7 +103,7 @@ public class Parcel {
     @JoinColumn(name = "end_user_id")
     private EndUser endUser;
 
-    @OneToOne
+    @ManyToOne
     @JoinColumn(name = "robot_id")
     private Robot robot;
 
