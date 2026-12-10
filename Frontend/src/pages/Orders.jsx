@@ -97,12 +97,10 @@ export function OrderDetail({ initial, canCancel, onBack }) {
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  // Poll so status changes show up within 5 s without reloading (US08 / SLO6).
+  // The server pushes every status change, so the page updates without reloading (US08 / SLO6).
   useEffect(() => {
-    const t = setInterval(() => {
-      api.getOrder(initial.id).then(setOrder).catch(() => {});
-    }, 4000);
-    return () => clearInterval(t);
+    const refresh = () => api.getOrder(initial.id).then(setOrder).catch(() => {});
+    return api.watchOrder(initial.id, refresh);
   }, [initial.id]);
 
   const cancel = async () => {
@@ -120,6 +118,8 @@ export function OrderDetail({ initial, canCancel, onBack }) {
 
   const c = order.deliveryCost || {};
   const step = FLOW.indexOf(order.status);
+  const reachedAt = (status) =>
+    (order.statusHistory || []).filter((change) => change.status === status).pop()?.changedAt;
   const offFlow = step === -1;
 
   return (
@@ -141,6 +141,7 @@ export function OrderDetail({ initial, canCancel, onBack }) {
             <li key={s} className={!offFlow && i <= step ? 'done' : ''}>
               <span className="dot" />
               <span>{s === 'IN_TRANSIT' ? 'In transit' : s.charAt(0) + s.slice(1).toLowerCase()}</span>
+              {reachedAt(s) && <small className="muted">{dateTime(reachedAt(s))}</small>}
             </li>
           ))}
         </ol>

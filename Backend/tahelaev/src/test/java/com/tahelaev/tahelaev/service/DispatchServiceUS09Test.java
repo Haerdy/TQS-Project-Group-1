@@ -50,6 +50,8 @@ class DispatchServiceUS09Test {
     private ParcelRepository parcelRepository;
     @Mock
     private AlertRepository alertRepository;
+    @Mock
+    private ParcelService parcelService;
 
     @InjectMocks
     private DispatchService dispatchService;
@@ -65,6 +67,11 @@ class DispatchServiceUS09Test {
         lenient().when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(parcelRepository.save(any(Parcel.class))).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(alertRepository.save(any(Alert.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().doAnswer(inv -> {
+            Parcel parcel = inv.getArgument(0);
+            parcel.setStatus(inv.getArgument(1));
+            return null;
+        }).when(parcelService).changeStatus(any(Parcel.class), any(ParcelStatus.class));
     }
 
     @Test

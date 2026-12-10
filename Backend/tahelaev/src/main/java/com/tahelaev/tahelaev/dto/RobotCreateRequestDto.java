@@ -19,12 +19,15 @@ public class RobotCreateRequestDto {
     @NotBlank(message = "Robot name is required")
     private String name;
 
+    private String model;
+
     @NotNull(message = "Fleet ID is required")
     private UUID fleetId;
 
-    @NotBlank(message = "Robot type is required (STANDARD or REFRIGERATED)")
+    @NotBlank(message = "Robot type is required (BASE/STANDARD or REFRIGERATED)")
     private String robotType;
 
+    @NotNull(message = "Payload capacity must be greater than 0")
     @Positive(message = "Payload capacity must be greater than 0")
     private Float maxWeight;
 

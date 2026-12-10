@@ -16,6 +16,7 @@ import java.util.UUID;
 public class RobotDto {
     private UUID id;
     private String name;
+    private String model;
     private String robotType;
     private RobotStatus status;
     private RobotLifecycle lifecycle;

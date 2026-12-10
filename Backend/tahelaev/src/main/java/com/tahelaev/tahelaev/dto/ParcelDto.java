@@ -37,4 +37,5 @@ public class ParcelDto {
     private UUID robotId;
     private UUID fleetId;
     private List<ItemDto> items;
+    private List<ParcelStatusChangeDto> statusHistory;
 }

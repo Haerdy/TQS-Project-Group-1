@@ -18,4 +18,5 @@ public interface RobotRepository extends JpaRepository<Robot, UUID> {
     List<Robot> findByFleetIdAndLifecycleAndStatus(UUID fleetId, RobotLifecycle lifecycle, RobotStatus status);
     Optional<Robot> findByIdAndFleetId(UUID id, UUID fleetId);
     boolean existsByFleetIdAndNameIgnoreCase(UUID fleetId, String name);
+    boolean existsByFleetIdAndNameIgnoreCaseAndIdNot(UUID fleetId, String name, UUID id);
 }
