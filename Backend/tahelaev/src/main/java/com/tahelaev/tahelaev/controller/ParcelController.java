@@ -3,6 +3,7 @@ package com.tahelaev.tahelaev.controller;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
+import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.ParcelService;
 import com.tahelaev.tahelaev.service.ParcelStatusStream;
 import jakarta.validation.Valid;
@@ -31,6 +32,7 @@ public class ParcelController {
     static final String USER_HEADER = "X-User-Id";
 
     private final ParcelService parcelService;
+    private final DispatchService dispatchService;
     private final ParcelStatusStream parcelStatusStream;
 
     @PostMapping
@@ -81,5 +83,18 @@ public class ParcelController {
             @PathVariable Long id,
             @Valid @RequestBody ParcelStatusUpdateDto request) {
         return ResponseEntity.ok(parcelService.updateStatus(id, request));
+    }
+
+    @PostMapping("/{id}/dispatch")
+    public ResponseEntity<ParcelDto> dispatchParcel(@PathVariable Long id) {
+        return ResponseEntity.ok(parcelService.toDto(dispatchService.dispatchParcelById(id)));
+    }
+
+    @PostMapping("/fleet/{fleetId}/dispatch-waiting")
+    public ResponseEntity<List<ParcelDto>> dispatchWaitingOrders(@PathVariable UUID fleetId) {
+        List<ParcelDto> result = dispatchService.processWaitingOrders(fleetId).stream()
+                .map(parcelService::toDto)
+                .toList();
+        return ResponseEntity.ok(result);
     }
 }
