@@ -53,5 +53,7 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
 - **No sleeps.** Playwright waits for elements, and its assertions retry until their timeout.
 - **Isolation.** Every scenario gets a new browser context (no signed-in persona or local storage carried over)
   and creates its own orders, identified by their tracking codes, so scenarios do not depend on their order.
+  Some scenarios dispatch an order to a robot and leave it in transit, so each run takes robots out of the
+  seeded fleet: recreate the stack (`down -v`, then `up`) before every run.
 - **Tags** link each scenario to its user story and business rules (`@US06`, `@BR4`, …) for Xray; every
   scenario here also carries `@e2e`.

@@ -24,4 +24,16 @@ public class OrdersPage {
     public void openOrder(String trackingCode) {
         row(trackingCode).click();
     }
+
+    /**
+     * Opens the order and returns once its page has asked for live status changes (US08). A change made before
+     * that would never reach the page. The server sends nothing on that stream, headers included, until the first
+     * event, so the request is the last thing a test can observe: the server registers the subscription moments
+     * after it, and a back-door call made by the test arrives later than that in practice.
+     */
+    public void openOrderWithLiveUpdates(String trackingCode) {
+        page.waitForRequest(
+                request -> request.url().contains("/api/parcels/") && request.url().endsWith("/events"),
+                () -> openOrder(trackingCode));
+    }
 }

@@ -65,6 +65,38 @@ public final class BackDoor {
                 200);
     }
 
+    /** Runs dispatch for the order (US09), which assigns it to an available robot of its hospital. */
+    public JsonObject dispatch(JsonObject order) {
+        JsonObject dispatched = json(api.post(baseUrl + "/api/parcels/" + order.get("id").getAsLong() + "/dispatch"), 200);
+        if (dispatched.get("robotId") == null || dispatched.get("robotId").isJsonNull()) {
+            throw new IllegalStateException("No robot was available for order " + order.get("trackingCode")
+                    + ": start the scenarios from a fresh stack (see README)");
+        }
+        return dispatched;
+    }
+
+    /** Moves the order on, as a robot or dispatch would (e.g. IN_TRANSIT when the robot picks it up). */
+    public JsonObject changeStatus(JsonObject order, String status) {
+        JsonObject body = new JsonObject();
+        body.addProperty("status", status);
+        return json(api.patch(baseUrl + "/api/parcels/" + order.get("id").getAsLong() + "/status", RequestOptions.create()
+                .setHeader("Content-Type", "application/json")
+                .setData(body.toString())), 200);
+    }
+
+    /** The order as its owner sees it now. */
+    public JsonObject order(Persona owner, JsonObject order) {
+        return json(api.get(baseUrl + "/api/parcels/" + order.get("id").getAsLong(),
+                RequestOptions.create().setHeader(USER_HEADER, owner.id)), 200);
+    }
+
+    /** A robot of the hospital, read as that hospital's System Admin. */
+    public JsonObject robot(Persona.Hospital hospital, String robotId) {
+        return json(api.get(baseUrl + "/api/robots/fleet/" + hospital.fleetId + "/" + robotId, RequestOptions.create()
+                .setHeader("X-Fleet-Id", hospital.fleetId)
+                .setHeader("X-User-Role", "SYSTEM_ADMIN")), 200);
+    }
+
     private static JsonObject json(APIResponse response, int expectedStatus) {
         if (response.status() != expectedStatus) {
             throw new IllegalStateException("Back door call to " + response.url() + " answered " + response.status()

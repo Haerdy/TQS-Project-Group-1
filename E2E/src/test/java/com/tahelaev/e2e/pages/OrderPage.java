@@ -1,10 +1,11 @@
 package com.tahelaev.e2e.pages;
 
+import com.microsoft.playwright.Dialog;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.AriaRole;
 
-/** One order: status timeline, pickup code, medicines and the frozen price (US08). */
+/** One order: status timeline, pickup code, medicines, the frozen price and cancellation (US08, BR5). */
 public class OrderPage {
 
     private final Page page;
@@ -23,5 +24,26 @@ public class OrderPage {
 
     public Locator medicineLine(int quantity, String medicine) {
         return page.getByRole(AriaRole.LISTITEM).filter(new Locator.FilterOptions().setHasText(quantity + "× " + medicine));
+    }
+
+    /** A step of the status timeline ("Created", "Assigned", "In transit", "Delivered"). */
+    public Locator timelineStep(String step) {
+        return page.getByRole(AriaRole.LISTITEM).filter(new Locator.FilterOptions().setHasText(step));
+    }
+
+    /** The notice shown for an order outside the normal flow, e.g. "This order is cancelled." */
+    public Locator statusNotice() {
+        return page.getByRole(AriaRole.STATUS).filter(new Locator.FilterOptions().setHasText("This order is"));
+    }
+
+    public Locator cancelButton() {
+        return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel order"));
+    }
+
+    /** Clicks "Cancel order" and accepts the browser's "Cancel this order?" confirmation. */
+    public void cancelAndConfirm() {
+        // Without a handler Playwright dismisses dialogs, which would silently keep the order.
+        page.onceDialog(Dialog::accept);
+        cancelButton().click();
     }
 }
