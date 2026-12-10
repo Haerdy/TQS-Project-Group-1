@@ -122,6 +122,37 @@ public final class BackDoor {
         return null;
     }
 
+    /** Moves the robot to another lifecycle state, as its System Admin would (US04). */
+    public JsonObject changeLifecycle(Persona.Hospital hospital, String robotId, String lifecycle) {
+        JsonObject body = new JsonObject();
+        body.addProperty("lifecycle", lifecycle);
+        return json(as(Persona.adminOf(hospital)).patch(
+                "/api/robots/fleet/" + hospital.fleetId + "/" + robotId + "/lifecycle",
+                RequestOptions.create().setHeader("Content-Type", JSON).setData(body.toString())), 200);
+    }
+
+    /** Reports the robot's battery level, as the robot (or the simulator) would (US05). */
+    public JsonObject reportBattery(Persona.Hospital hospital, String robotId, double batteryPercent) {
+        JsonObject body = new JsonObject();
+        body.addProperty("battery", batteryPercent);
+        return json(as(Persona.adminOf(hospital)).post("/api/robots/" + robotId + "/telemetry",
+                RequestOptions.create().setHeader("Content-Type", JSON).setData(body.toString())), 200);
+    }
+
+    /** The hospital's alerts, open and acknowledged, whose message mentions the text; null if there is none. */
+    public JsonObject alertMentioning(Persona.Hospital hospital, String text) {
+        APIResponse response = as(Persona.adminOf(hospital)).get("/api/alerts/fleet/" + hospital.fleetId + "/history");
+        if (response.status() != 200) {
+            throw new IllegalStateException("Listing alerts answered " + response.status() + ": " + response.text());
+        }
+        for (var alert : JsonParser.parseString(response.text()).getAsJsonArray()) {
+            if (alert.getAsJsonObject().get("message").getAsString().contains(text)) {
+                return alert.getAsJsonObject();
+            }
+        }
+        return null;
+    }
+
     private APIRequestContext adminFor(JsonObject order) {
         return as(Persona.adminOf(Persona.Hospital.withFleetId(order.get("fleetId").getAsString())));
     }

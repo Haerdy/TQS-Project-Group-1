@@ -52,6 +52,10 @@ public class FleetPage {
         lifecycleMenu(robotName).selectOption(new SelectOption().setLabel("→ " + lifecycle));
     }
 
+    public Locator button(String robotName, String name) {
+        return row(robotName).getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName(name).setExact(true));
+    }
+
     public Locator deleteButton(String robotName) {
         return row(robotName).getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Delete"));
     }

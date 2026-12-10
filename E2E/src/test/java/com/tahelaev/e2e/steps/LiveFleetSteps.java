@@ -1,0 +1,105 @@
+package com.tahelaev.e2e.steps;
+
+import com.google.gson.JsonObject;
+import com.microsoft.playwright.options.AriaRole;
+import com.tahelaev.e2e.pages.AlertsPage;
+import com.tahelaev.e2e.pages.FleetPage;
+import com.tahelaev.e2e.support.Medicine;
+import com.tahelaev.e2e.support.Persona;
+import com.tahelaev.e2e.support.World;
+import io.cucumber.java.en.Given;
+import io.cucumber.java.en.Then;
+import io.cucumber.java.en.When;
+
+import java.util.Map;
+import java.util.UUID;
+
+import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Glue for features/us11_live_fleet.feature. The signed-in user is the System Admin of Hospital Aveiro. */
+public class LiveFleetSteps {
+
+    private static final Persona.Hospital MY_HOSPITAL = Persona.Hospital.AVEIRO;
+    private static final Persona ME = Persona.ADMIN_AVEIRO;
+
+    private final AlertsPage alerts = new AlertsPage(World.page());
+    private final FleetPage fleet = new FleetPage(World.page());
+
+    private String robotName;
+
+    @Given("an active robot of my hospital reports a battery of {int} %")
+    public void anActiveRobotReportsABatteryOf(int battery) {
+        robotName = "E2E-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+        String id = World.backDoor().registerRobot(MY_HOSPITAL, robotName, "STANDARD", 10).get("id").getAsString();
+        World.backDoor().changeLifecycle(MY_HOSPITAL, id, "ACTIVE");
+        World.backDoor().reportBattery(MY_HOSPITAL, id, battery);
+    }
+
+    @Given("one of my hospital's robots is on its way with an order")
+    public void oneOfMyRobotsIsOnItsWay() {
+        JsonObject order = World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 1));
+        String robotId = World.backDoor().dispatch(order).get("robotId").getAsString();
+        JsonObject robot = World.backDoor().robot(MY_HOSPITAL, robotId);
+        assertEquals("EN_ROUTE", robot.get("status").getAsString(), "precondition: the robot is on its way");
+        robotName = robot.get("name").getAsString();
+    }
+
+    @When("I open the alerts")
+    public void iOpenTheAlerts() {
+        alerts.open();
+    }
+
+    @When("I acknowledge the alert about that robot")
+    public void iAcknowledgeTheAlert() {
+        alerts.acknowledge(robotName);
+    }
+
+    @When("I pause that robot")
+    public void iPauseThatRobot() {
+        fleet.open();
+        fleet.button(robotName, "Pause").click();
+    }
+
+    @When("I resume it")
+    public void iResumeIt() {
+        fleet.button(robotName, "Resume").click();
+    }
+
+    @Then("I see an open {string} alert about that robot, at {int} %")
+    public void iSeeAnOpenAlert(String type, int battery) {
+        assertThat(alerts.alertAbout(robotName)).containsText(type);
+        assertThat(alerts.alertAbout(robotName)).containsText(battery + " %");
+        assertThat(alerts.alertAbout(robotName).getByRole(AriaRole.BUTTON))
+                .hasText("Acknowledge");
+    }
+
+    @Then("the alert leaves the open alerts and is in the history as acknowledged by me")
+    public void theAlertIsAcknowledged() {
+        assertThat(alerts.alertAbout(robotName)).hasCount(0);
+        alerts.showHistory();
+        assertThat(alerts.alertAbout(robotName)).containsText("acknowledged");
+        JsonObject stored = World.backDoor().alertMentioning(MY_HOSPITAL, robotName);
+        assertNotNull(stored, "no stored alert mentions " + robotName);
+        assertAll(
+                () -> assertTrue(stored.get("acknowledged").getAsBoolean(), "acknowledged"),
+                () -> assertEquals(ME.id, stored.get("acknowledgedById").getAsString(), "acknowledged by"));
+    }
+
+    @Then("the fleet shows it as paused, with a way to resume it")
+    public void theFleetShowsItPaused() {
+        assertThat(fleet.row(robotName)).containsText("Paused");
+        assertThat(fleet.button(robotName, "Resume")).isVisible();
+        assertEquals("PAUSED", World.backDoor().robotNamed(MY_HOSPITAL, robotName).get("status").getAsString());
+    }
+
+    @Then("the fleet shows it on its way again")
+    public void theFleetShowsItOnItsWayAgain() {
+        assertThat(fleet.row(robotName)).containsText("En route");
+        assertThat(fleet.button(robotName, "Pause")).isVisible();
+        assertEquals("EN_ROUTE", World.backDoor().robotNamed(MY_HOSPITAL, robotName).get("status").getAsString());
+    }
+}
