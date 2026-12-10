@@ -33,6 +33,42 @@ class SessionAuthInterceptorCoverageTest {
     }
 
     @Test
+    void registrationIsPublicButOtherApiRequestsRequireASession() throws Exception {
+        SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
+        assertTrue(interceptor.preHandle(request("POST", "/api/users/end-users", null), new MockHttpServletResponse(), new Object()));
+        check(interceptor, "GET", "/api/users/end-users", null, false, 401);
+        MockHttpServletRequest request = request("GET", "/api/users", null);
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, new Object()));
+        assertEquals(HttpServletResponse.SC_UNAUTHORIZED, response.getStatus());
+    }
+
+    @Test
+    void coversUserSimulationAndParcelRoleBranches() throws Exception {
+        SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
+        AuthenticatedUser platform = principal("PLATFORM_ADMIN", null);
+        AuthenticatedUser system = principal("SYSTEM_ADMIN", null);
+        AuthenticatedUser endUser = principal("END_USER", null);
+        AuthenticatedUser unknownRole = principal("AUDITOR", null);
+
+        check(interceptor, "GET", "/api/users", platform, true, 200);
+        check(interceptor, "POST", "/api/users", platform, false, 403);
+        check(interceptor, "GET", "/api/users", system, true, 200);
+        check(interceptor, "POST", "/api/users/" + system.id(), system, false, 403);
+        check(interceptor, "GET", "/api/users/" + endUser.id() + "/details", endUser, true, 200);
+        check(interceptor, "GET", "/api/users/" + UUID.randomUUID(), endUser, false, 403);
+        check(interceptor, "GET", "/api/users/", endUser, false, 403);
+        check(interceptor, "GET", "/api/simulation/run", system, true, 200);
+        check(interceptor, "GET", "/api/simulation/run", endUser, false, 403);
+        check(interceptor, "GET", "/api/parcels/track/ABC", endUser, true, 200);
+        check(interceptor, "POST", "/api/parcels/track/ABC", endUser, false, 403);
+        check(interceptor, "GET", "/api/parcels/fleet/" + fleetId, system, true, 200);
+        check(interceptor, "POST", "/api/parcels/fleet/" + fleetId, system, false, 403);
+        check(interceptor, "POST", "/api/parcels", unknownRole, false, 403);
+        check(interceptor, "GET", "/api/parcels/1/events", platform, true, 200);
+    }
+
+    @Test
     void exercisesRoleMethodMatrixAndRejectsUnknownApiPaths() throws Exception {
         SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
         AuthenticatedUser platform = principal("PLATFORM_ADMIN", null);
@@ -75,13 +111,22 @@ class SessionAuthInterceptorCoverageTest {
         Parcel parcel = mock(Parcel.class);
         when(parcel.getFleet()).thenReturn(Fleet.builder().id(fleetId).build());
         when(parcels.findById(10L)).thenReturn(Optional.of(parcel));
+        Robot robotWithoutFleet = mock(Robot.class);
+        when(robotWithoutFleet.getFleet()).thenReturn(null);
+        UUID noFleetRobotId = UUID.randomUUID();
+        when(robots.findById(noFleetRobotId)).thenReturn(Optional.of(robotWithoutFleet));
+        Parcel parcelWithoutFleet = mock(Parcel.class);
+        when(parcelWithoutFleet.getFleet()).thenReturn(null);
+        when(parcels.findById(12L)).thenReturn(Optional.of(parcelWithoutFleet));
         AuthenticatedUser system = principal("SYSTEM_ADMIN", fleetId);
 
         check(interceptor, "GET", "/api/robots/" + robotId, system, true, 200);
         check(interceptor, "GET", "/api/robots/invalid", system, false, 404);
         check(interceptor, "GET", "/api/robots/" + UUID.randomUUID(), system, false, 404);
+        check(interceptor, "GET", "/api/robots/" + noFleetRobotId, system, false, 404);
         check(interceptor, "GET", "/api/parcels/10", system, true, 200);
         check(interceptor, "GET", "/api/parcels/11", system, false, 404);
+        check(interceptor, "GET", "/api/parcels/12", system, false, 404);
         check(interceptor, "GET", "/api/parcels/nope", system, true, 200);
         check(interceptor, "GET", "/api/robots/fleet/" + UUID.randomUUID(), system, false, 404);
     }
