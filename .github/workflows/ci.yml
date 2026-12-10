@@ -92,4 +92,4 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Deploy with Docker Compose
-        run: docker compose -p tahelaev up --build --detach backend postgres
+        run: docker compose -p tahelaev up --build --detach frontend backend postgres
