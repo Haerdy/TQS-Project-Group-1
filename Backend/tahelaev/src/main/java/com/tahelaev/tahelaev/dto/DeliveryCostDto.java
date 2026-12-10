@@ -18,5 +18,6 @@ public class DeliveryCostDto {
     private float hospitalFeeAmount;
     private float platformPercent;
     private float platformFeeAmount;
+    private float platformRobotMonthlyFee;
     private float totalAmount;
 }

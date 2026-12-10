@@ -73,15 +73,11 @@ class AlertServiceTest {
     void setUp() {
         ZoneId zone = ZoneId.of("UTC");
         fixedClock = Clock.fixed(Instant.parse("2026-11-15T10:41:00Z"), zone);
-        alertService = new AlertService(
-                alertRepository,
-                fleetRepository,
-                robotRepository,
-                parcelRepository,
-                systemAdminRepository,
-                liveUpdatePublisher,
-                fixedClock
-        );
+        alertService = new AlertService(alertRepository, fleetRepository, robotRepository);
+        alertService.setParcelRepository(parcelRepository);
+        alertService.setSystemAdminRepository(systemAdminRepository);
+        alertService.setLiveUpdatePublisher(liveUpdatePublisher);
+        alertService.setClock(fixedClock);
 
         fleetId = UUID.randomUUID();
         fleet = Fleet.builder().id(fleetId).fleetName("Hospital Alfa").build();
@@ -221,10 +217,7 @@ class AlertServiceTest {
     @DisplayName("BR13: Delivery at +10 min past ETA raises no delay alert")
     void checkDelayedDeliveriesWithinToleranceRaisesNoAlert() {
         Clock at1040 = Clock.fixed(Instant.parse("2026-11-15T10:40:00Z"), ZoneId.of("UTC"));
-        AlertService serviceAt1040 = new AlertService(
-                alertRepository, fleetRepository, robotRepository, parcelRepository,
-                systemAdminRepository, liveUpdatePublisher, at1040
-        );
+        alertService.setClock(at1040);
 
         Parcel parcel = Parcel.builder()
                 .id(100L)
@@ -238,10 +231,10 @@ class AlertServiceTest {
         when(parcelRepository.findByFleetIdAndStatusInOrderByIsUrgentDescCreatedAtAsc(eq(fleetId), any()))
                 .thenReturn(List.of(parcel));
 
-        List<AlertDto> raised = serviceAt1040.checkDelayedDeliveries(fleetId);
+        List<AlertDto> raised = alertService.checkDelayedDeliveries(fleetId);
 
         assertTrue(raised.isEmpty());
-        assertFalse(serviceAt1040.isDelayed(parcel, LocalDateTime.of(2026, 11, 15, 10, 40)));
+        assertFalse(alertService.isDelayed(parcel, LocalDateTime.of(2026, 11, 15, 10, 40)));
     }
 
     @Test

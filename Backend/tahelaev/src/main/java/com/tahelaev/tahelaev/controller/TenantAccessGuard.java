@@ -1,6 +1,6 @@
 package com.tahelaev.tahelaev.controller;
 
-import com.tahelaev.tahelaev.exception.AccessDeniedException;
+import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import org.springframework.stereotype.Component;
 
@@ -13,7 +13,7 @@ public class TenantAccessGuard {
         if (callerRole != null && !callerRole.isBlank()) {
             String normalized = callerRole.trim().toUpperCase();
             if ("END_USER".equals(normalized)) {
-                throw new AccessDeniedException("End Users cannot access fleet management operations");
+                throw new ForbiddenOperationException("End Users cannot access fleet management operations");
             }
             if ("PLATFORM_ADMIN".equals(normalized)) {
                 return;
@@ -28,10 +28,10 @@ public class TenantAccessGuard {
         if (callerRole != null && !callerRole.isBlank()) {
             String normalized = callerRole.trim().toUpperCase();
             if ("END_USER".equals(normalized)) {
-                throw new AccessDeniedException("End Users cannot perform fleet management actions");
+                throw new ForbiddenOperationException("End Users cannot perform fleet management actions");
             }
             if ("PLATFORM_ADMIN".equals(normalized)) {
-                throw new AccessDeniedException("Platform Admin has read-only support access");
+                throw new ForbiddenOperationException("Platform Admin has read-only support access");
             }
         }
         if (callerFleetId != null && requestedFleetId != null && !callerFleetId.equals(requestedFleetId)) {

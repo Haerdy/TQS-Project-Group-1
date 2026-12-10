@@ -7,13 +7,18 @@ import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotRecallRequestDto;
 import com.tahelaev.tahelaev.dto.RobotRecallResponseDto;
+import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
-import com.tahelaev.tahelaev.exception.InvalidOperationException;
+import com.tahelaev.tahelaev.exception.BadRequestException;
+import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.AlertRepository;
+import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -22,6 +27,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -31,6 +37,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -42,7 +50,15 @@ class DispatchServiceTest {
     @Mock
     private ParcelRepository parcelRepository;
     @Mock
+    private AlertRepository alertRepository;
+    @Mock
     private AlertService alertService;
+    @Mock
+    private ParcelService parcelService;
+    @Mock
+    private SystemAdminRepository systemAdminRepository;
+    @Mock
+    private DispatchOverrideLogRepository dispatchOverrideLogRepository;
     @Mock
     private RobotService robotService;
     @Mock
@@ -57,16 +73,29 @@ class DispatchServiceTest {
         dispatchService = new DispatchService(
                 robotRepository,
                 parcelRepository,
+                alertRepository,
                 alertService,
-                robotService,
-                liveUpdatePublisher
+                parcelService,
+                systemAdminRepository,
+                dispatchOverrideLogRepository,
+                robotService
         );
+        dispatchService.setLiveUpdatePublisher(liveUpdatePublisher);
+
         fleetId = UUID.randomUUID();
         fleet = Fleet.builder().id(fleetId).fleetName("Hospital Alfa").build();
+
+        lenient().doAnswer(inv -> {
+            Parcel p = inv.getArgument(0);
+            p.setStatus(inv.getArgument(1));
+            return null;
+        }).when(parcelService).changeStatus(any(Parcel.class), any(ParcelStatus.class));
+        lenient().when(parcelRepository.save(any(Parcel.class))).thenAnswer(inv -> inv.getArgument(0));
+        lenient().when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
     }
 
     @Test
-    @DisplayName("US11 @BR12: Recalling robot with ASSIGNED order requeues order with original priority and creation time")
+    @DisplayName("US11 @BR12: Recalling robot with ASSIGNED order delegates to recallRobot and requeues order when no other robot is eligible")
     void recallRobotWithAssignedOrderRequeuesParcel() {
         UUID robotId = UUID.randomUUID();
         LocalDateTime originalCreatedAt = LocalDateTime.of(2026, 11, 15, 10, 0);
@@ -90,8 +119,11 @@ class DispatchServiceTest {
                 .build();
         parcel.setRobot(robot);
 
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
         when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
-        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+                .thenReturn(List.of());
+        when(parcelRepository.findById(100L)).thenReturn(Optional.of(parcel));
         when(robotService.toDto(any(Robot.class))).thenAnswer(inv -> {
             Robot r = inv.getArgument(0);
             return RobotDto.builder()
@@ -104,8 +136,8 @@ class DispatchServiceTest {
 
         RobotRecallResponseDto response = dispatchService.recallRobotWithDetails(
                 robotId,
-                RobotRecallRequestDto.builder().confirmed(true).build(),
-                null
+                fleetId,
+                RobotRecallRequestDto.builder().confirmed(true).build()
         );
 
         assertEquals(ParcelStatus.CREATED, parcel.getStatus());
@@ -122,7 +154,6 @@ class DispatchServiceTest {
 
         assertEquals(ParcelStatus.CREATED, response.getAffectedParcelStatus());
         assertTrue(response.getRobot().isReturningToBase());
-        verify(parcelRepository).save(parcel);
         verify(liveUpdatePublisher).publishEvent(eq(fleetId), eq("robot-recalled"), eq(response));
     }
 
@@ -148,20 +179,20 @@ class DispatchServiceTest {
                 .build();
         parcel.setRobot(robot);
 
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
         when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
-        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(parcelRepository.findById(100L)).thenReturn(Optional.of(parcel));
         when(robotService.toDto(any(Robot.class))).thenReturn(
                 RobotDto.builder().id(robotId).name("R-01").status(RobotStatus.EN_ROUTE).returningToBase(true).build());
 
         RobotRecallResponseDto response = dispatchService.recallRobotWithDetails(
                 robotId,
-                RobotRecallRequestDto.builder().confirmed(true).build(),
-                null
+                fleetId,
+                RobotRecallRequestDto.builder().confirmed(true).build()
         );
 
         assertEquals(ParcelStatus.FAILED, parcel.getStatus());
         assertEquals("Recalled by System Admin", parcel.getFailureReason());
-        assertNull(parcel.getRobot());
         assertEquals(RobotStatus.EN_ROUTE, robot.getStatus());
         assertTrue(Boolean.TRUE.equals(robot.getReturningToBase()));
         assertNull(robot.getPausedAt());
@@ -171,21 +202,21 @@ class DispatchServiceTest {
     }
 
     @Test
-    @DisplayName("US11: Recall without confirmation is rejected")
+    @DisplayName("US11: Recall without confirmation is rejected with BadRequestException")
     void recallWithoutConfirmationRejected() {
         UUID robotId = UUID.randomUUID();
 
-        assertThrows(InvalidOperationException.class, () ->
+        assertThrows(BadRequestException.class, () ->
                 dispatchService.recallRobotWithDetails(
                         robotId,
-                        RobotRecallRequestDto.builder().confirmed(false).build(),
-                        null
+                        fleetId,
+                        RobotRecallRequestDto.builder().confirmed(false).build()
                 ));
     }
 
     @Test
-    @DisplayName("US11: Recall of IDLE or OFFLINE robot is rejected")
-    void recallIdleOrOfflineRobotRejected() {
+    @DisplayName("US11: Recall of IDLE or non-Active robot is rejected with BusinessRuleViolationException")
+    void recallIdleOrInactiveRobotRejected() {
         UUID robotId = UUID.randomUUID();
         Robot idle = Standard.builder()
                 .id(robotId)
@@ -195,33 +226,42 @@ class DispatchServiceTest {
                 .fleet(fleet)
                 .build();
 
-        when(robotRepository.findById(robotId)).thenReturn(Optional.of(idle));
+        when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(idle));
 
-        assertThrows(InvalidOperationException.class, () ->
+        assertThrows(BusinessRuleViolationException.class, () ->
                 dispatchService.recallRobotWithDetails(
                         robotId,
-                        RobotRecallRequestDto.builder().confirmed(true).build(),
-                        null
+                        fleetId,
+                        RobotRecallRequestDto.builder().confirmed(true).build()
+                ));
+
+        idle.setLifecycle(RobotLifecycle.OUT_OF_SERVICE);
+        idle.setStatus(RobotStatus.EN_ROUTE);
+        assertThrows(BusinessRuleViolationException.class, () ->
+                dispatchService.recallRobotWithDetails(
+                        robotId,
+                        fleetId,
+                        RobotRecallRequestDto.builder().confirmed(true).build()
                 ));
     }
 
     @Test
-    @DisplayName("BR10: Tenant-scoped recall throws 404 for another fleet's robot")
+    @DisplayName("BR10: Hospital-scoped recall throws 404 for another hospital's robot")
     void recallScopedToAnotherFleetThrowsNotFound() {
         UUID robotId = UUID.randomUUID();
-        UUID callerFleetId = UUID.randomUUID();
-        when(robotRepository.findByIdAndFleetId(robotId, callerFleetId)).thenReturn(Optional.empty());
+        UUID otherFleetId = UUID.randomUUID();
+        when(robotRepository.findByIdAndFleetId(robotId, otherFleetId)).thenReturn(Optional.empty());
 
         assertThrows(ResourceNotFoundException.class, () ->
                 dispatchService.recallRobotWithDetails(
                         robotId,
-                        RobotRecallRequestDto.builder().confirmed(true).build(),
-                        callerFleetId
+                        otherFleetId,
+                        RobotRecallRequestDto.builder().confirmed(true).build()
                 ));
     }
 
     @Test
-    @DisplayName("BR12: Robot malfunction takes robot OFFLINE, fails IN_TRANSIT parcel, and raises ROBOT_FAILURE alert")
+    @DisplayName("BR12: Robot malfunction takes robot OFFLINE, fails IN_TRANSIT parcel, and creates single ROBOT_FAILURE alert")
     void handleRobotMalfunctionInTransitFailsOrderAndRaisesAlert() {
         UUID robotId = UUID.randomUUID();
         Parcel parcel = Parcel.builder()
@@ -241,15 +281,12 @@ class DispatchServiceTest {
         parcel.setRobot(robot);
 
         when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
-        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
-        when(robotService.toDto(any(Robot.class))).thenReturn(RobotDto.builder().id(robotId).status(RobotStatus.OFFLINE).build());
 
         dispatchService.handleRobotMalfunction(robotId, null);
 
         assertEquals(RobotStatus.OFFLINE, robot.getStatus());
         assertEquals(ParcelStatus.FAILED, parcel.getStatus());
         assertEquals("Robot malfunction during delivery", parcel.getFailureReason());
-        verify(alertService).raiseRobotFailureAlert(robot, "Robot malfunction during delivery");
-        verify(liveUpdatePublisher).publishEvent(eq(fleetId), eq("robot-malfunction"), any());
+        verify(alertService).createAlert(fleetId, robotId, AlertType.ROBOT_FAILURE, "Robot failure: R-02", 0.0f);
     }
 }

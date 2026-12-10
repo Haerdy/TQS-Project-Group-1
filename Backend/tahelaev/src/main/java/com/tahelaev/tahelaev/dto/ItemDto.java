@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.dto;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -17,6 +18,8 @@ public class ItemDto {
     private float value;
     private float iva;
     private float weight;
+    private int quantity;
+    @JsonProperty("isTempSensitive")
     private boolean isTempSensitive;
     private Float temp;
 }

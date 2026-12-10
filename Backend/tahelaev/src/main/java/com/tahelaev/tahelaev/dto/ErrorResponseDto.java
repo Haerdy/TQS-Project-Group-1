@@ -12,8 +12,7 @@ import java.time.LocalDateTime;
 @AllArgsConstructor
 @Builder
 public class ErrorResponseDto {
-    private LocalDateTime timestamp;
     private int status;
-    private String error;
     private String message;
+    private LocalDateTime timestamp;
 }

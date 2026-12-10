@@ -17,6 +17,7 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -44,14 +45,59 @@ public class AlertService {
     private final AlertRepository alertRepository;
     private final FleetRepository fleetRepository;
     private final RobotRepository robotRepository;
-    private final ParcelRepository parcelRepository;
-    private final SystemAdminRepository systemAdminRepository;
-    private final FleetLiveUpdatePublisher liveUpdatePublisher;
-    private final Clock clock;
+
+    @Autowired(required = false)
+    private ParcelRepository parcelRepository;
+
+    @Autowired(required = false)
+    private SystemAdminRepository systemAdminRepository;
+
+    @Autowired(required = false)
+    private FleetLiveUpdatePublisher liveUpdatePublisher;
+
+    @Autowired(required = false)
+    private Clock clock;
+
+    public void setParcelRepository(ParcelRepository parcelRepository) {
+        this.parcelRepository = parcelRepository;
+    }
+
+    public void setSystemAdminRepository(SystemAdminRepository systemAdminRepository) {
+        this.systemAdminRepository = systemAdminRepository;
+    }
+
+    public void setLiveUpdatePublisher(FleetLiveUpdatePublisher liveUpdatePublisher) {
+        this.liveUpdatePublisher = liveUpdatePublisher;
+    }
+
+    public void setClock(Clock clock) {
+        this.clock = clock;
+    }
 
     @Transactional
     public Alert createAlert(UUID fleetId, UUID robotId, AlertType type, String message, float value) {
-        return createParcelAlert(fleetId, robotId, null, type, message, value);
+        Fleet fleet = fleetRepository.findById(fleetId)
+                .orElseThrow(() -> new ResourceNotFoundException("Fleet not found: " + fleetId));
+
+        Robot robot = null;
+        if (robotId != null) {
+            robot = robotRepository.findById(robotId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Robot not found: " + robotId));
+        }
+
+        Alert alert = Alert.builder()
+                .fleet(fleet)
+                .robot(robot)
+                .type(type)
+                .message(message)
+                .value(value)
+                .time(LocalDateTime.now(resolvedClock()))
+                .acknowledged(false)
+                .build();
+
+        Alert saved = alertRepository.save(alert);
+        publishLiveEvent(fleetId, "alert-raised", toDto(saved));
+        return saved;
     }
 
     @Transactional
@@ -72,12 +118,12 @@ public class AlertService {
                 .type(type)
                 .message(message)
                 .value(value)
-                .time(LocalDateTime.now(clock))
+                .time(LocalDateTime.now(resolvedClock()))
                 .acknowledged(false)
                 .build();
 
         Alert saved = alertRepository.save(alert);
-        liveUpdatePublisher.publishEvent(fleetId, "alert-raised", toDto(saved));
+        publishLiveEvent(fleetId, "alert-raised", toDto(saved));
         return saved;
     }
 
@@ -87,7 +133,9 @@ public class AlertService {
             throw new ResourceNotFoundException("Fleet not found: " + fleetId);
         }
 
-        checkDelayedDeliveries(fleetId);
+        if (parcelRepository != null) {
+            checkDelayedDeliveries(fleetId);
+        }
 
         List<Alert> alerts = Boolean.TRUE.equals(unacknowledgedOnly)
                 ? alertRepository.findByFleetIdAndAcknowledgedOrderByTimeDesc(fleetId, false)
@@ -133,12 +181,12 @@ public class AlertService {
 
         alert.setAcknowledged(true);
         alert.setAcknowledgedBy(admin);
-        alert.setAckTime(LocalDateTime.now(clock));
+        alert.setAckTime(LocalDateTime.now(resolvedClock()));
 
         Alert saved = alertRepository.save(alert);
         AlertDto dto = toDto(saved);
         if (saved.getFleet() != null) {
-            liveUpdatePublisher.publishEvent(saved.getFleet().getId(), "alert-acknowledged", dto);
+            publishLiveEvent(saved.getFleet().getId(), "alert-acknowledged", dto);
         }
         return dto;
     }
@@ -162,9 +210,9 @@ public class AlertService {
             Alert alert = existing.get();
             alert.setValue(battery);
             alert.setMessage(message);
-            alert.setTime(LocalDateTime.now(clock));
+            alert.setTime(LocalDateTime.now(resolvedClock()));
             Alert updated = alertRepository.save(alert);
-            liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "alert-updated", toDto(updated));
+            publishLiveEvent(robot.getFleet().getId(), "alert-updated", toDto(updated));
             return Optional.of(updated);
         }
 
@@ -202,9 +250,9 @@ public class AlertService {
             alert.setValue(temp);
             alert.setMessage(message);
             alert.setParcel(robot.getCurrentParcel());
-            alert.setTime(LocalDateTime.now(clock));
+            alert.setTime(LocalDateTime.now(resolvedClock()));
             Alert updated = alertRepository.save(alert);
-            liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "alert-updated", toDto(updated));
+            publishLiveEvent(robot.getFleet().getId(), "alert-updated", toDto(updated));
             return Optional.of(updated);
         }
 
@@ -246,7 +294,7 @@ public class AlertService {
             throw new ResourceNotFoundException("Fleet not found: " + fleetId);
         }
 
-        LocalDateTime now = LocalDateTime.now(clock);
+        LocalDateTime now = LocalDateTime.now(resolvedClock());
         List<Parcel> activeParcels = parcelRepository
                 .findByFleetIdAndStatusInOrderByIsUrgentDescCreatedAtAsc(fleetId, ACTIVE_PARCEL_STATUSES);
 
@@ -300,6 +348,16 @@ public class AlertService {
                 .acknowledgedById(alert.getAcknowledgedBy() != null ? alert.getAcknowledgedBy().getId() : null)
                 .acknowledgedByName(alert.getAcknowledgedBy() != null ? alert.getAcknowledgedBy().getName() : null)
                 .build();
+    }
+
+    private Clock resolvedClock() {
+        return clock != null ? clock : Clock.systemDefaultZone();
+    }
+
+    private void publishLiveEvent(UUID fleetId, String eventName, Object payload) {
+        if (liveUpdatePublisher != null) {
+            liveUpdatePublisher.publishEvent(fleetId, eventName, payload);
+        }
     }
 
     private String formatNumber(float value) {

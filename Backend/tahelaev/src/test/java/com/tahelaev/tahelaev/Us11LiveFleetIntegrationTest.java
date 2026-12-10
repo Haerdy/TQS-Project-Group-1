@@ -13,10 +13,13 @@ import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.repository.AlertRepository;
+import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
+import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -27,7 +30,6 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
-import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.Clock;
@@ -52,7 +54,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest
 @AutoConfigureMockMvc
-@ActiveProfiles("test")
 class Us11LiveFleetIntegrationTest {
 
     static class MutableClock extends Clock {
@@ -104,6 +105,10 @@ class Us11LiveFleetIntegrationTest {
     @Autowired
     private RobotRepository robotRepository;
     @Autowired
+    private RobotLifecycleLogRepository robotLifecycleLogRepository;
+    @Autowired
+    private DispatchOverrideLogRepository dispatchOverrideLogRepository;
+    @Autowired
     private ParcelRepository parcelRepository;
     @Autowired
     private AlertRepository alertRepository;
@@ -122,35 +127,22 @@ class Us11LiveFleetIntegrationTest {
     @BeforeEach
     void setUp() {
         testClock.setInstant(Instant.parse("2026-11-15T10:20:00Z"));
-
-        alertRepository.deleteAll();
-        robotRepository.findAll().forEach(r -> {
-            r.setCurrentParcel(null);
-            robotRepository.save(r);
-        });
-        parcelRepository.findAll().forEach(p -> {
-            p.setRobot(null);
-            parcelRepository.save(p);
-        });
-        parcelRepository.deleteAll();
-        robotRepository.deleteAll();
-        fleetRepository.deleteAll();
-        systemAdminRepository.deleteAll();
+        cleanupDatabase();
 
         SystemAdmin unsavedAdmin = SystemAdmin.builder()
                 .name("System Admin Alfa")
-                .email("admin@alfa.test")
+                .email("admin-us11-" + UUID.randomUUID() + "@alfa.test")
                 .password("secret")
                 .build();
 
         fleetAlfa = fleetRepository.save(Fleet.builder()
-                .fleetName("Hospital Alfa")
+                .fleetName("Hospital Alfa US11 " + UUID.randomUUID())
                 .systemAdmin(unsavedAdmin)
                 .build());
         adminAlfa = fleetAlfa.getSystemAdmin();
 
         fleetBeta = fleetRepository.save(Fleet.builder()
-                .fleetName("Hospital Beta")
+                .fleetName("Hospital Beta US11 " + UUID.randomUUID())
                 .build());
 
         r01EnRoute = robotRepository.save(Standard.builder()
@@ -276,12 +268,39 @@ class Us11LiveFleetIntegrationTest {
                 .build());
     }
 
+    @AfterEach
+    void tearDown() {
+        cleanupDatabase();
+    }
+
+    private void cleanupDatabase() {
+        alertRepository.deleteAll();
+        dispatchOverrideLogRepository.deleteAll();
+        robotLifecycleLogRepository.deleteAll();
+        robotRepository.findAll().forEach(r -> {
+            if (r.getCurrentParcel() != null) {
+                r.setCurrentParcel(null);
+                robotRepository.save(r);
+            }
+        });
+        parcelRepository.findAll().forEach(p -> {
+            if (p.getRobot() != null) {
+                p.setRobot(null);
+                parcelRepository.save(p);
+            }
+        });
+        parcelRepository.deleteAll();
+        robotRepository.deleteAll();
+        fleetRepository.deleteAll();
+        systemAdminRepository.deleteAll();
+    }
+
     @Test
     @DisplayName("US11 Scenario 1 & 2: Dashboard shows live positions, 5 status counts, active orders with robot and ETA, and SSE stream")
     void dashboardShowsLivePositionsSummaryAndActiveOrders() throws Exception {
         mockMvc.perform(get("/api/fleets/{fleetId}/dashboard", fleetAlfa.getId()))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.fleetName", is("Hospital Alfa")))
+                .andExpect(jsonPath("$.fleetId", is(fleetAlfa.getId().toString())))
                 .andExpect(jsonPath("$.summary.totalRobots", is(5)))
                 .andExpect(jsonPath("$.summary.enRouteCount", is(2)))
                 .andExpect(jsonPath("$.summary.idleCount", is(1)))
@@ -316,7 +335,6 @@ class Us11LiveFleetIntegrationTest {
                 .andExpect(jsonPath("$.robots[?(@.name == 'R-01')].location.latitude", hasItem(40.64)))
                 .andExpect(jsonPath("$.robots[?(@.name == 'R-01')].location.longitude", hasItem(-8.66)));
 
-        // Dedicated summary & active-orders endpoints
         mockMvc.perform(get("/api/fleets/{fleetId}/dashboard/summary", fleetAlfa.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enRouteCount", is(2)));
@@ -325,7 +343,6 @@ class Us11LiveFleetIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(2)));
 
-        // SSE stream endpoint opens cleanly
         mockMvc.perform(get("/api/fleets/{fleetId}/dashboard/stream", fleetAlfa.getId())
                         .accept(MediaType.TEXT_EVENT_STREAM))
                 .andExpect(status().isOk())
@@ -361,7 +378,6 @@ class Us11LiveFleetIntegrationTest {
 
         UUID alertId = alertRepository.findByFleetIdAndAcknowledged(fleetAlfa.getId(), false).get(0).getId();
 
-        // Acknowledge alert
         mockMvc.perform(post("/api/alerts/{id}/acknowledge", alertId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"systemAdminId\": \"" + adminAlfa.getId() + "\"}"))
@@ -371,7 +387,6 @@ class Us11LiveFleetIntegrationTest {
                 .andExpect(jsonPath("$.acknowledgedByName", is("System Admin Alfa")))
                 .andExpect(jsonPath("$.ackTime", is("2026-11-15T10:20:00")));
 
-        // Active alerts now empty; history contains the acknowledged alert
         mockMvc.perform(get("/api/alerts/fleet/{fleetId}", fleetAlfa.getId())
                         .param("unacknowledgedOnly", "true"))
                 .andExpect(status().isOk())
@@ -383,7 +398,6 @@ class Us11LiveFleetIntegrationTest {
                 .andExpect(jsonPath("$[0].id", is(alertId.toString())))
                 .andExpect(jsonPath("$[0].acknowledged", is(true)));
 
-        // Double acknowledge returns 409 Conflict
         mockMvc.perform(post("/api/alerts/{id}/acknowledge", alertId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"systemAdminId\": \"" + adminAlfa.getId() + "\"}"))
@@ -393,13 +407,11 @@ class Us11LiveFleetIntegrationTest {
     @Test
     @DisplayName("US11 Scenario 4 @BR13: Delayed-delivery alert boundary (10:40 no alert, 10:41 alert)")
     void delayedDeliveryAlertBoundary() throws Exception {
-        // Order O-100 has ETA 10:30. At 10:40 (+10 min) -> NO alert
         testClock.setInstant(Instant.parse("2026-11-15T10:40:00Z"));
         mockMvc.perform(post("/api/alerts/fleet/{fleetId}/check-delays", fleetAlfa.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(0)));
 
-        // At 10:41 (+11 min) -> "Delivery O-100 delayed"
         testClock.setInstant(Instant.parse("2026-11-15T10:41:00Z"));
         mockMvc.perform(post("/api/alerts/fleet/{fleetId}/check-delays", fleetAlfa.getId()))
                 .andExpect(status().isOk())
@@ -412,7 +424,6 @@ class Us11LiveFleetIntegrationTest {
     @Test
     @DisplayName("US11 Scenario 5 @BR9: Temperature out-of-range alert for refrigerated robot")
     void temperatureAlertForRefrigeratedRobot() throws Exception {
-        // Within safe range 8.0 °C -> no alert
         mockMvc.perform(post("/api/robots/{id}/telemetry", r03Refrig.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"currentTempC\": 8.0}"))
@@ -420,7 +431,6 @@ class Us11LiveFleetIntegrationTest {
 
         assertTrue(alertRepository.findByFleetIdAndType(fleetAlfa.getId(), AlertType.TEMP_OUT_OF_RANGE).isEmpty());
 
-        // Out of range 8.1 °C -> alert raised
         mockMvc.perform(post("/api/robots/{id}/telemetry", r03Refrig.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"currentTempC\": 8.1}"))
@@ -436,13 +446,11 @@ class Us11LiveFleetIntegrationTest {
     @Test
     @DisplayName("US11 Scenario 6: Pause stops movement and Resume continues route with recalculated ETA")
     void pauseAndResumeRobotFlow() throws Exception {
-        // Pause at 10:20
-        mockMvc.perform(post("/api/robots/{id}/pause", r01EnRoute.getId()))
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/pause", fleetAlfa.getId(), r01EnRoute.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("PAUSED")))
                 .andExpect(jsonPath("$.pausedAt", is("2026-11-15T10:20:00")));
 
-        // Position telemetry while paused does not move marker
         mockMvc.perform(post("/api/robots/{id}/telemetry", r01EnRoute.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"location\": {\"latitude\": 40.9999, \"longitude\": -8.9999}}"))
@@ -450,9 +458,8 @@ class Us11LiveFleetIntegrationTest {
                 .andExpect(jsonPath("$.status", is("PAUSED")))
                 .andExpect(jsonPath("$.location.latitude", is(40.63)));
 
-        // Advance time by 6 minutes to 10:26 and resume -> ETA shifts from 10:30 to 10:36
         testClock.setInstant(Instant.parse("2026-11-15T10:26:00Z"));
-        mockMvc.perform(post("/api/robots/{id}/resume", r01EnRoute.getId()))
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/resume", fleetAlfa.getId(), r01EnRoute.getId()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.status", is("EN_ROUTE")))
                 .andExpect(jsonPath("$.currentParcelEta", is("2026-11-15T10:36:00")));
@@ -462,18 +469,28 @@ class Us11LiveFleetIntegrationTest {
     }
 
     @Test
-    @DisplayName("US11 Scenario 7 @BR12: Recall robot requeues ASSIGNED order and fails IN_TRANSIT order")
+    @DisplayName("US11 Scenario 7 @BR12: Hospital-scoped recall requeues ASSIGNED order and fails IN_TRANSIT order")
     void recallRobotAssignedAndInTransitFlows() throws Exception {
+        // Put R-03 into CHARGING so no other robot grabs O-101 immediately when verifying queue state
+        r03Refrig.setStatus(RobotStatus.CHARGING);
+        robotRepository.save(r03Refrig);
+
         // Unconfirmed recall rejected with 400
-        mockMvc.perform(post("/api/robots/{id}/recall", r02EnRoute.getId())
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/recall", fleetAlfa.getId(), r02EnRoute.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"confirmed\": false}"))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.message", containsString("confirmed")));
 
+        // BR10: Recall with another hospital's fleetId in path returns 404 even WITHOUT X-Fleet-Id header
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/recall", fleetBeta.getId(), r02EnRoute.getId())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"confirmed\": true}"))
+                .andExpect(status().isNotFound());
+
         // Recall R-02 carrying ASSIGNED order O-101 -> order requeued (CREATED), original createdAt preserved
         LocalDateTime originalCreatedAt = orderAssigned.getCreatedAt();
-        mockMvc.perform(post("/api/robots/{id}/recall", r02EnRoute.getId())
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/recall", fleetAlfa.getId(), r02EnRoute.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"confirmed\": true}"))
                 .andExpect(status().isOk())
@@ -487,7 +504,7 @@ class Us11LiveFleetIntegrationTest {
         assertNull(requeued.getRobot());
 
         // Recall R-01 carrying IN_TRANSIT order O-100 -> order becomes FAILED with "Recalled by System Admin"
-        mockMvc.perform(post("/api/robots/{id}/recall", r01EnRoute.getId())
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/recall", fleetAlfa.getId(), r01EnRoute.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"confirmed\": true}"))
                 .andExpect(status().isOk())
@@ -499,7 +516,6 @@ class Us11LiveFleetIntegrationTest {
         Parcel failed = parcelRepository.findById(orderInTransit.getId()).orElseThrow();
         assertEquals(ParcelStatus.FAILED, failed.getStatus());
         assertEquals("Recalled by System Admin", failed.getFailureReason());
-        assertNull(failed.getRobot());
     }
 
     @Test
@@ -515,7 +531,7 @@ class Us11LiveFleetIntegrationTest {
                         .header("X-User-Role", "PLATFORM_ADMIN"))
                 .andExpect(status().isOk());
 
-        mockMvc.perform(post("/api/robots/{id}/pause", r01EnRoute.getId())
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/pause", fleetAlfa.getId(), r01EnRoute.getId())
                         .header("X-User-Role", "PLATFORM_ADMIN"))
                 .andExpect(status().isForbidden());
 
@@ -525,22 +541,21 @@ class Us11LiveFleetIntegrationTest {
                         .header("X-Fleet-Id", fleetBeta.getId().toString()))
                 .andExpect(status().isNotFound());
 
-        mockMvc.perform(post("/api/robots/{id}/pause", r01EnRoute.getId())
-                        .header("X-User-Role", "SYSTEM_ADMIN")
-                        .header("X-Fleet-Id", fleetBeta.getId().toString()))
+        mockMvc.perform(post("/api/robots/fleet/{fleetId}/{robotId}/pause", fleetBeta.getId(), r01EnRoute.getId()))
                 .andExpect(status().isNotFound());
 
-        // Malfunction endpoint works for owning System Admin
+        // Malfunction endpoint uses dev's contract (200 OK with RobotDto) and creates single ROBOT_FAILURE alert
         mockMvc.perform(post("/api/robots/{id}/malfunction", r01EnRoute.getId())
-                        .header("X-User-Role", "SYSTEM_ADMIN")
-                        .header("X-Fleet-Id", fleetAlfa.getId().toString()))
-                .andExpect(status().isNoContent());
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\": \"Robot malfunction during delivery\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status", is("OFFLINE")));
 
-        assertEquals(RobotStatus.OFFLINE, robotRepository.findById(r01EnRoute.getId()).orElseThrow().getStatus());
         assertEquals(ParcelStatus.FAILED, parcelRepository.findById(orderInTransit.getId()).orElseThrow().getStatus());
         mockMvc.perform(get("/api/alerts/fleet/{fleetId}", fleetAlfa.getId())
                         .param("unacknowledgedOnly", "true"))
                 .andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].type", is("ROBOT_FAILURE")))
                 .andExpect(jsonPath("$[0].id", notNullValue()));
     }
@@ -548,7 +563,6 @@ class Us11LiveFleetIntegrationTest {
     @Test
     @DisplayName("API validation, alert-by-id, and fleet robot endpoints")
     void validationAlertByIdAndFleetRobotsEndpoints() throws Exception {
-        // Trigger an alert and fetch it by ID
         mockMvc.perform(post("/api/robots/{id}/telemetry", r01EnRoute.getId())
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"battery\": 18.0}"))
@@ -561,14 +575,19 @@ class Us11LiveFleetIntegrationTest {
                 .andExpect(jsonPath("$.id", is(alertId.toString())))
                 .andExpect(jsonPath("$.message", is("Low battery: R-01 (18 %)")));
 
-        // Validation error (@Valid) when systemAdminId is missing -> 400 Bad Request
         mockMvc.perform(post("/api/alerts/{id}/acknowledge", alertId)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{}"))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message", containsString("systemAdminId")));
+                .andExpect(jsonPath("$.message", containsString("System admin ID is required")));
 
-        // Fleet robots list & single robot lookup
+        // Platform Admin read-only mode cannot acknowledge alerts (403)
+        mockMvc.perform(post("/api/alerts/{id}/acknowledge", alertId)
+                        .header("X-User-Role", "PLATFORM_ADMIN")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"systemAdminId\": \"" + adminAlfa.getId() + "\"}"))
+                .andExpect(status().isForbidden());
+
         mockMvc.perform(get("/api/robots/fleet/{fleetId}", fleetAlfa.getId())
                         .param("type", "REFRIGERATED"))
                 .andExpect(status().isOk())

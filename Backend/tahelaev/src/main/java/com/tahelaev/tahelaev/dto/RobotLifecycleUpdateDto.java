@@ -14,4 +14,10 @@ import lombok.NoArgsConstructor;
 public class RobotLifecycleUpdateDto {
     @NotNull(message = "Lifecycle state is required")
     private RobotLifecycle lifecycle;
+
+    private String changedBy;
+
+    public RobotLifecycleUpdateDto(RobotLifecycle lifecycle) {
+        this.lifecycle = lifecycle;
+    }
 }
