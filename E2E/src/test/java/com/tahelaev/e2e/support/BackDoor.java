@@ -97,6 +97,31 @@ public final class BackDoor {
         return json(as(Persona.adminOf(hospital)).get("/api/robots/fleet/" + hospital.fleetId + "/" + robotId), 200);
     }
 
+    /** Registers a robot in the hospital, as its System Admin would (US03). It starts out REGISTERED. */
+    public JsonObject registerRobot(Persona.Hospital hospital, String name, String type, double maxWeightKg) {
+        JsonObject robot = new JsonObject();
+        robot.addProperty("name", name);
+        robot.addProperty("fleetId", hospital.fleetId);
+        robot.addProperty("robotType", type);
+        robot.addProperty("maxWeight", maxWeightKg);
+        return json(as(Persona.adminOf(hospital)).post("/api/robots",
+                RequestOptions.create().setHeader("Content-Type", JSON).setData(robot.toString())), 201);
+    }
+
+    /** The hospital's robot with that name, or null if it has none. */
+    public JsonObject robotNamed(Persona.Hospital hospital, String name) {
+        APIResponse response = as(Persona.adminOf(hospital)).get("/api/robots/fleet/" + hospital.fleetId);
+        if (response.status() != 200) {
+            throw new IllegalStateException("Listing robots answered " + response.status() + ": " + response.text());
+        }
+        for (var robot : JsonParser.parseString(response.text()).getAsJsonArray()) {
+            if (name.equals(robot.getAsJsonObject().get("name").getAsString())) {
+                return robot.getAsJsonObject();
+            }
+        }
+        return null;
+    }
+
     private APIRequestContext adminFor(JsonObject order) {
         return as(Persona.adminOf(Persona.Hospital.withFleetId(order.get("fleetId").getAsString())));
     }
