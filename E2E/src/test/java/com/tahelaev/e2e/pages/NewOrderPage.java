@@ -34,8 +34,12 @@ public class NewOrderPage {
         }
     }
 
+    public Locator destination() {
+        return page.getByLabel("Destination");
+    }
+
     public void deliverTo(String destination) {
-        page.getByLabel("Destination").fill(destination);
+        destination().fill(destination);
     }
 
     public Locator confirmButton() {

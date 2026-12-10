@@ -35,6 +35,14 @@ public final class BackDoor {
 
     /** Places an order for the patient, with the given quantity of each medicine, and returns it as stored. */
     public JsonObject createOrder(Persona patient, Map<Medicine, Integer> cart) {
+        return createOrderNaming(patient, patient, cart);
+    }
+
+    /**
+     * Places an order while signed in as the caller, but with another patient's id and hospital in the request
+     * body, as a tampered client would (BR10). Returns the order as stored.
+     */
+    public JsonObject createOrderNaming(Persona caller, Persona patient, Map<Medicine, Integer> cart) {
         JsonArray items = new JsonArray();
         cart.forEach((medicine, quantity) -> {
             JsonObject item = new JsonObject();
@@ -58,7 +66,7 @@ public final class BackDoor {
         order.addProperty("isUrgent", false);
         order.add("items", items);
 
-        return json(as(patient).post("/api/parcels",
+        return json(as(caller).post("/api/parcels",
                 RequestOptions.create().setHeader("Content-Type", JSON).setData(order.toString())), 201);
     }
 
@@ -171,6 +179,23 @@ public final class BackDoor {
     public JsonObject monthlyReport(Persona.Hospital hospital, int year, int month) {
         return json(as(Persona.PLATFORM_ADMIN).get(
                 "/api/pricing/reports/" + hospital.fleetId + "?year=" + year + "&month=" + month), 200);
+    }
+
+    /** Signs a visitor up as a patient of the hospital (US01): the registration endpoint needs no session. */
+    public JsonObject signUp(String name, String email, String password, String address, Persona.Hospital hospital) {
+        JsonObject visitor = new JsonObject();
+        visitor.addProperty("name", name);
+        visitor.addProperty("email", email);
+        visitor.addProperty("password", password);
+        visitor.addProperty("address", address);
+        visitor.addProperty("fleetId", hospital.fleetId);
+        APIRequestContext anonymous = playwright.request().newContext(new APIRequest.NewContextOptions().setBaseURL(baseUrl));
+        try {
+            return json(anonymous.post("/api/users/end-users",
+                    RequestOptions.create().setHeader("Content-Type", JSON).setData(visitor.toString())), 201);
+        } finally {
+            anonymous.dispose();
+        }
     }
 
     private APIRequestContext adminFor(JsonObject order) {

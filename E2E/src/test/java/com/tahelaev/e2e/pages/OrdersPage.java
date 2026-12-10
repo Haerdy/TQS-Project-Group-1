@@ -17,6 +17,12 @@ public class OrdersPage {
         page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("My orders")).click();
     }
 
+    /** Opens an order by typing its tracking code into the "Track" form above the list. */
+    public void track(String trackingCode) {
+        page.getByPlaceholder("Tracking code").fill(trackingCode);
+        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Track").setExact(true)).click();
+    }
+
     public Locator row(String trackingCode) {
         return page.getByRole(AriaRole.ROW).filter(new Locator.FilterOptions().setHasText(trackingCode));
     }

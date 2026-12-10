@@ -52,6 +52,14 @@ public enum Persona {
             this.pharmacy = pharmacy;
         }
 
+        /** "Hospital Aveiro" or "Hospital Coimbra", as the features name them. */
+        public static Hospital named(String name) {
+            return Arrays.stream(values())
+                    .filter(h -> name.equalsIgnoreCase("Hospital " + h.name()))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalArgumentException("No seeded hospital called " + name));
+        }
+
         public static Hospital withFleetId(String fleetId) {
             return Arrays.stream(values())
                     .filter(h -> h.fleetId.equals(fleetId))

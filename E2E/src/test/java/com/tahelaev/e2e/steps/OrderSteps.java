@@ -41,6 +41,13 @@ public class OrderSteps {
         arranged.put(persona, World.backDoor().createOrder(Persona.named(persona), Map.of(Medicine.named(medicine), quantity)));
     }
 
+    /** A tampered request: signed in as one patient, the body names another patient and her hospital (BR10). */
+    @Given("{string} places an order naming {string} as the patient")
+    public void placesAnOrderNaming(String caller, String named) {
+        arranged.put(caller, World.backDoor().createOrderNaming(Persona.named(caller), Persona.named(named),
+                Map.of(Medicine.IBUPROFENO, 1)));
+    }
+
     // ---- Act (browser) ----
 
     @When("I add {int} {string} to my cart")
@@ -62,6 +69,13 @@ public class OrderSteps {
         newOrder.deliverTo(address);
     }
 
+    /** The form starts from the address the patient registered with (US06), which the session carries (US02). */
+    @When("the destination is already my address {string}")
+    public void theDestinationIsAlreadyMyAddress(String address) {
+        assertThat(newOrder.destination()).hasValue(address);
+        destination = address;
+    }
+
     @When("I confirm the order at the price shown")
     public void iConfirmAtThePriceShown() {
         previewedTotal = newOrder.previewedTotal();
@@ -77,6 +91,12 @@ public class OrderSteps {
     public void iOpenTheOrderFromMyOrders(String persona) {
         orders.open();
         orders.openOrder(arranged.get(persona).get("trackingCode").getAsString());
+    }
+
+    @When("I track {string}'s order by its tracking code")
+    public void iTrackTheOrderByItsTrackingCode(String persona) {
+        orders.open();
+        orders.track(arranged.get(persona).get("trackingCode").getAsString());
     }
 
     // ---- Assert ----
@@ -132,6 +152,29 @@ public class OrderSteps {
         assertThat(order.heading(code)).isVisible();
         assertThat(order.pickupCode(placed.get("pickupCode").getAsString())).isVisible();
         assertThat(order.medicineLine(item.get("quantity").getAsInt(), item.get("name").getAsString())).isVisible();
+    }
+
+    /** BR10: the server answers 404, so the order's existence is not revealed either. */
+    @Then("I am told {string} and the order does not open")
+    public void iAmToldAndTheOrderDoesNotOpen(String message) {
+        String code = arranged.values().iterator().next().get("trackingCode").getAsString();
+        assertThat(World.page().getByText(message)).isVisible();
+        assertThat(order.heading(code)).hasCount(0);
+    }
+
+    @Then("I see that order in my list")
+    public void iSeeThatOrderInMyList() {
+        assertThat(orders.row(arranged.values().iterator().next().get("trackingCode").getAsString())).isVisible();
+    }
+
+    /** BR10: the server trusts the session, not the ids in the body. */
+    @Then("it is stored as {string}'s order at her own hospital")
+    public void itIsStoredAsTheOrderAtHerOwnHospital(String persona) {
+        Persona me = Persona.named(persona);
+        JsonObject stored = World.backDoor().order(me, arranged.values().iterator().next());
+        assertAll(
+                () -> assertEquals(me.id, stored.get("endUserId").getAsString(), "owner"),
+                () -> assertEquals(me.hospital.fleetId, stored.get("fleetId").getAsString(), "hospital"));
     }
 
     /**
