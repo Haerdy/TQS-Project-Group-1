@@ -1,0 +1,33 @@
+fleetId: "11111111-1111-1111-1111-111111111111"
+
+simulation:
+  emissionIntervalSeconds: 5
+  seed: 42
+  faultProbability: 0.01
+  drainPercentPerMinute: 1.5
+  chargePercentPerMinute: 1.0
+  tripProbability: 0.05
+  rideSpeedKmh: 18.0
+
+hubs:
+  - id: "hub-hospital-central"
+    name: "Hospital Infante D. Pedro"
+    position:
+      lat: 40.6345
+      lon: -8.6542
+  - id: "hub-pharmacy-ua"
+    name: "Farmácia Campus Universitário"
+    position:
+      lat: 40.6304
+      lon: -8.6577
+
+vehicles:
+  - id: "22222222-2222-2222-2222-222222222201"
+    hub: "hub-hospital-central"
+    battery: 92.0
+  - id: "22222222-2222-2222-2222-222222222202"
+    hub: "hub-hospital-central"
+    battery: 45.0
+  - id: "22222222-2222-2222-2222-222222222203"
+    hub: "hub-pharmacy-ua"
+    battery: 18.0
