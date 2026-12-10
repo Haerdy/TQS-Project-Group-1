@@ -1,0 +1,60 @@
+package com.tahelaev.tahelaev.service;
+
+import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
+import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.io.IOException;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+
+/**
+ * Pushes each status change to the order pages that are open (US08, SLO6: shown within 5 s).
+ * Emitters are dropped when they complete, time out or fail, so open pages do not leak.
+ */
+@Component
+public class ParcelStatusStream {
+
+    static final String EVENT_NAME = "status";
+    private static final long TIMEOUT_MS = Duration.ofMinutes(30).toMillis();
+
+    private final Map<Long, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
+
+    public SseEmitter subscribe(Long parcelId) {
+        SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
+        emitters.computeIfAbsent(parcelId, id -> new CopyOnWriteArrayList<>()).add(emitter);
+        emitter.onCompletion(() -> remove(parcelId, emitter));
+        emitter.onTimeout(() -> remove(parcelId, emitter));
+        emitter.onError(error -> remove(parcelId, emitter));
+        return emitter;
+    }
+
+    /** Runs after the change is committed, so a page never shows a status that was rolled back. */
+    @TransactionalEventListener(fallbackExecution = true)
+    public void onStatusChanged(ParcelStatusChangedEvent event) {
+        ParcelStatusChangeDto change = new ParcelStatusChangeDto(event.status(), event.changedAt());
+        for (SseEmitter emitter : emitters.getOrDefault(event.parcelId(), List.of())) {
+            try {
+                emitter.send(SseEmitter.event().name(EVENT_NAME).data(change));
+            } catch (IOException | IllegalStateException e) {
+                remove(event.parcelId(), emitter);
+            }
+        }
+    }
+
+    int subscriberCount(Long parcelId) {
+        return emitters.getOrDefault(parcelId, List.of()).size();
+    }
+
+    private void remove(Long parcelId, SseEmitter emitter) {
+        emitters.computeIfPresent(parcelId, (id, list) -> {
+            list.remove(emitter);
+            return list.isEmpty() ? null : list;
+        });
+    }
+}

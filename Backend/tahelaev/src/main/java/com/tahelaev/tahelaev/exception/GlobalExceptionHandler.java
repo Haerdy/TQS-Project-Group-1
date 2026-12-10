@@ -22,8 +22,8 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
-    @ExceptionHandler(ConflictException.class)
-    public ResponseEntity<ErrorResponseDto> handleConflict(ConflictException ex) {
+    @ExceptionHandler({ConflictException.class, InvalidStateException.class})
+    public ResponseEntity<ErrorResponseDto> handleConflict(RuntimeException ex) {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
     }
 
