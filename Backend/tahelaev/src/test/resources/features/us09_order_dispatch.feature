@@ -1,3 +1,4 @@
+@US09 @BR3 @BR4
 Feature: Automatic order dispatch
   As a System Admin
   I want each new order to be matched automatically to a suitable robot

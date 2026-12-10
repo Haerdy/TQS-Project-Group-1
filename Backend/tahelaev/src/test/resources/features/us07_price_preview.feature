@@ -1,3 +1,4 @@
+@US07 @BR7
 Feature: Preview the itemized cost before confirming
   As an End User
   I want to see an itemized price before I confirm

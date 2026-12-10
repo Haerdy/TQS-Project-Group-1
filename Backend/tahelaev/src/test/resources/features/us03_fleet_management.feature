@@ -1,3 +1,4 @@
+@US03 @BR10
 Feature: Fleet management
   As a System Admin
   I want to add, edit, find and remove the robots in my hospital's fleet

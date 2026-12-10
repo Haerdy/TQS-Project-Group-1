@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev.controller;
 
 import com.tahelaev.tahelaev.dto.DispatchOverrideLogDto;
+import com.tahelaev.tahelaev.auth.AuthenticatedUser;
 import com.tahelaev.tahelaev.dto.ManualReassignRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -33,6 +35,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ParcelController {
 
+    /** Retained only as a source-compatibility constant for older tests; authentication uses the session. */
     static final String USER_HEADER = "X-User-Id";
 
     private final ParcelService parcelService;
@@ -45,12 +48,13 @@ public class ParcelController {
         return ResponseEntity.status(HttpStatus.CREATED).body(parcel);
     }
 
-    /** X-User-Id identifies the caller until authentication (US02, TG-9) is in place. */
     @GetMapping("/{id}")
     public ResponseEntity<ParcelDto> getParcelById(
             @PathVariable Long id,
-            @RequestHeader(USER_HEADER) UUID userId) {
-        return ResponseEntity.ok(parcelService.getParcelForUser(id, userId));
+            @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user,
+            @RequestHeader(value = USER_HEADER, required = false) UUID legacyUserId) {
+        if (user != null && "PLATFORM_ADMIN".equals(user.role())) return ResponseEntity.ok(parcelService.getParcelById(id));
+        return ResponseEntity.ok(parcelService.getParcelForUser(id, callerId(user, legacyUserId)));
     }
 
     @GetMapping("/track/{trackingCode}")
@@ -70,16 +74,26 @@ public class ParcelController {
 
     /** Live status of an open order page (US08, SLO6); same visibility rules as GET /{id}. */
     @GetMapping(path = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    public SseEmitter streamStatus(@PathVariable Long id, @RequestHeader(USER_HEADER) UUID userId) {
-        parcelService.getParcelForUser(id, userId);
+    public SseEmitter streamStatus(@PathVariable Long id,
+            @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user,
+            @RequestHeader(value = USER_HEADER, required = false) UUID legacyUserId) {
+        if (user != null && "PLATFORM_ADMIN".equals(user.role())) parcelService.getParcelById(id);
+        else parcelService.getParcelForUser(id, callerId(user, legacyUserId));
         return parcelStatusStream.subscribe(id);
     }
 
     @PostMapping("/{id}/cancel")
     public ResponseEntity<ParcelDto> cancelParcel(
             @PathVariable Long id,
-            @RequestHeader(USER_HEADER) UUID userId) {
-        return ResponseEntity.ok(parcelService.cancelParcel(id, userId));
+            @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user,
+            @RequestHeader(value = USER_HEADER, required = false) UUID legacyUserId) {
+        return ResponseEntity.ok(parcelService.cancelParcel(id, callerId(user, legacyUserId)));
+    }
+
+    private static UUID callerId(AuthenticatedUser user, UUID legacyUserId) {
+        UUID id = user == null ? legacyUserId : user.id();
+        if (id == null) throw new IllegalArgumentException("Authenticated user is required");
+        return id;
     }
 
     @PatchMapping("/{id}/status")

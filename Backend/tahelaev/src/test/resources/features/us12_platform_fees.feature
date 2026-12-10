@@ -1,6 +1,6 @@
+@US12 @BR7
 Feature: US12 platform fees and revenue reports
 
-  @US12
   Scenario Outline: Validate the platform percentage
     Given a platform fee policy exists for a hospital
     When I set the platform percentage to <value> percent

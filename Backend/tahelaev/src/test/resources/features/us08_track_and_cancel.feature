@@ -1,3 +1,4 @@
+@US08 @BR5 @BR10
 Feature: Track and cancel my order
   As an End User
   I want to follow my order's status and cancel it before it is picked up

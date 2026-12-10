@@ -11,7 +11,7 @@ const NEXT = {
 };
 
 /** US03 (fleet CRUD), US04 (lifecycle) and US11 (pause / resume). */
-export default function Fleet({ user }) {
+export default function Fleet({ user, readOnly = false }) {
   const [filters, setFilters] = useState({ type: '', status: '', lifecycle: '' });
   const [showForm, setShowForm] = useState(false);
   const [actionError, setActionError] = useState(null);
@@ -44,7 +44,7 @@ export default function Fleet({ user }) {
         ))}
       </div>
 
-      {showForm && <RobotForm fleetId={user.fleetId} onDone={() => { setShowForm(false); reload(); }} />}
+      {!readOnly && showForm && <RobotForm fleetId={user.fleetId} onDone={() => { setShowForm(false); reload(); }} />}
 
       <Card
         title="Robots"
@@ -67,9 +67,9 @@ export default function Fleet({ user }) {
                 <option key={s} value={s}>{pretty(s)}</option>
               ))}
             </select>
-            <button className="btn btn-primary" onClick={() => setShowForm((v) => !v)}>
+            {!readOnly && <button className="btn btn-primary" onClick={() => setShowForm((v) => !v)}>
               {showForm ? 'Close' : '+ Register robot'}
-            </button>
+            </button>}
           </>
         }
       >
@@ -108,7 +108,7 @@ export default function Fleet({ user }) {
                       <select
                         className="input input-sm"
                         value={r.lifecycle}
-                        disabled={!NEXT[r.lifecycle]?.length}
+                        disabled={readOnly || !NEXT[r.lifecycle]?.length}
                         onChange={(e) => act(() => api.setLifecycle(user.fleetId, r.id, e.target.value))}
                       >
                         <option value={r.lifecycle}>{pretty(r.lifecycle)}</option>
@@ -118,12 +118,12 @@ export default function Fleet({ user }) {
                       </select>
                     </td>
                     <td className="actions">
-                      {r.status === 'PAUSED' ? (
+                      {!readOnly && r.status === 'PAUSED' ? (
                         <button className="btn btn-sm" onClick={() => act(() => api.resumeRobot(user.fleetId, r.id))}>Resume</button>
-                      ) : r.status === 'EN_ROUTE' ? (
+                      ) : !readOnly && r.status === 'EN_ROUTE' ? (
                         <button className="btn btn-sm" onClick={() => act(() => api.pauseRobot(user.fleetId, r.id))}>Pause</button>
                       ) : null}
-                      {r.lifecycle === 'REGISTERED' && (
+                      {!readOnly && r.lifecycle === 'REGISTERED' && (
                         <button
                           className="btn btn-sm btn-danger"
                           onClick={() => confirm(`Delete ${r.name}?`) && act(() => api.deleteRobot(user.fleetId, r.id))}
