@@ -109,7 +109,7 @@ export default function Fleet({ user }) {
                         className="input input-sm"
                         value={r.lifecycle}
                         disabled={!NEXT[r.lifecycle]?.length}
-                        onChange={(e) => act(() => api.setLifecycle(r.id, e.target.value))}
+                        onChange={(e) => act(() => api.setLifecycle(user.fleetId, r.id, e.target.value))}
                       >
                         <option value={r.lifecycle}>{pretty(r.lifecycle)}</option>
                         {(NEXT[r.lifecycle] || []).map((s) => (
@@ -119,14 +119,14 @@ export default function Fleet({ user }) {
                     </td>
                     <td className="actions">
                       {r.status === 'PAUSED' ? (
-                        <button className="btn btn-sm" onClick={() => act(() => api.resumeRobot(r.id))}>Resume</button>
+                        <button className="btn btn-sm" onClick={() => act(() => api.resumeRobot(user.fleetId, r.id))}>Resume</button>
                       ) : r.status === 'EN_ROUTE' ? (
-                        <button className="btn btn-sm" onClick={() => act(() => api.pauseRobot(r.id))}>Pause</button>
+                        <button className="btn btn-sm" onClick={() => act(() => api.pauseRobot(user.fleetId, r.id))}>Pause</button>
                       ) : null}
                       {r.lifecycle === 'REGISTERED' && (
                         <button
                           className="btn btn-sm btn-danger"
-                          onClick={() => confirm(`Delete ${r.name}?`) && act(() => api.deleteRobot(r.id))}
+                          onClick={() => confirm(`Delete ${r.name}?`) && act(() => api.deleteRobot(user.fleetId, r.id))}
                         >
                           Delete
                         </button>

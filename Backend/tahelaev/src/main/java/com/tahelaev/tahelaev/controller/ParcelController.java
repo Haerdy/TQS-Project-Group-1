@@ -4,17 +4,21 @@ import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.service.ParcelService;
+import com.tahelaev.tahelaev.service.ParcelStatusStream;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.List;
 import java.util.UUID;
@@ -24,7 +28,10 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class ParcelController {
 
+    static final String USER_HEADER = "X-User-Id";
+
     private final ParcelService parcelService;
+    private final ParcelStatusStream parcelStatusStream;
 
     @PostMapping
     public ResponseEntity<ParcelDto> createParcel(@Valid @RequestBody ParcelCreateRequestDto request) {
@@ -32,9 +39,12 @@ public class ParcelController {
         return ResponseEntity.status(HttpStatus.CREATED).body(parcel);
     }
 
+    /** X-User-Id identifies the caller until authentication (US02, TG-9) is in place. */
     @GetMapping("/{id}")
-    public ResponseEntity<ParcelDto> getParcelById(@PathVariable Long id) {
-        return ResponseEntity.ok(parcelService.getParcelById(id));
+    public ResponseEntity<ParcelDto> getParcelById(
+            @PathVariable Long id,
+            @RequestHeader(USER_HEADER) UUID userId) {
+        return ResponseEntity.ok(parcelService.getParcelForUser(id, userId));
     }
 
     @GetMapping("/track/{trackingCode}")
@@ -52,9 +62,18 @@ public class ParcelController {
         return ResponseEntity.ok(parcelService.getParcelsByEndUser(userId));
     }
 
+    /** Live status of an open order page (US08, SLO6); same visibility rules as GET /{id}. */
+    @GetMapping(path = "/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    public SseEmitter streamStatus(@PathVariable Long id, @RequestHeader(USER_HEADER) UUID userId) {
+        parcelService.getParcelForUser(id, userId);
+        return parcelStatusStream.subscribe(id);
+    }
+
     @PostMapping("/{id}/cancel")
-    public ResponseEntity<ParcelDto> cancelParcel(@PathVariable Long id) {
-        return ResponseEntity.ok(parcelService.cancelParcel(id));
+    public ResponseEntity<ParcelDto> cancelParcel(
+            @PathVariable Long id,
+            @RequestHeader(USER_HEADER) UUID userId) {
+        return ResponseEntity.ok(parcelService.cancelParcel(id, userId));
     }
 
     @PatchMapping("/{id}/status")
