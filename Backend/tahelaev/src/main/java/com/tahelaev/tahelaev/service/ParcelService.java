@@ -32,6 +32,9 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -40,10 +43,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-
-import org.springframework.context.ApplicationEventPublisher;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -242,15 +241,21 @@ public class ParcelService {
                 .storageTemperature(parcel.getStorageTemperature())
                 .deliveryAddress(parcel.getDeliveryAddress())
                 .status(parcel.getStatus())
+                .statusMessage(parcel.getStatus() == ParcelStatus.CREATED && parcel.getRobot() == null
+                        ? "Waiting for a robot"
+                        : null)
                 .createdAt(parcel.getCreatedAt())
                 .pickupDeadline(parcel.getPickupDeadline())
                 .pickupAddress(parcel.getPickupAddress())
                 .isUrgent(parcel.isUrgent())
+                .failureReason(parcel.getFailureReason())
                 .deliveryCost(toDto(parcel.getDeliveryCost()))
                 .endUserId(parcel.getEndUser() == null ? null : parcel.getEndUser().getId())
                 .robotId(parcel.getRobot() == null ? null : parcel.getRobot().getId())
                 .fleetId(parcel.getFleet() == null ? null : parcel.getFleet().getId())
-                .items(parcel.getItems().stream().map(ParcelService::toDto).toList())
+                .items(parcel.getItems() == null
+                        ? List.of()
+                        : parcel.getItems().stream().map(ParcelService::toDto).toList())
                 .statusHistory(parcel.getStatusHistory().stream()
                         .map(change -> new ParcelStatusChangeDto(change.getStatus(), change.getChangedAt()))
                         .toList())

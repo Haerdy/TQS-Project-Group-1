@@ -111,6 +111,7 @@ CREATE TABLE IF NOT EXISTS parcels (
     pickup_deadline TIMESTAMP WITHOUT TIME ZONE,
     pickup_address VARCHAR(255) NOT NULL,
     is_urgent BOOLEAN NOT NULL DEFAULT FALSE,
+    failure_reason VARCHAR(255),
     distance_km REAL,
     applied_km_rate REAL,
     parcel_items_total REAL,
@@ -167,6 +168,17 @@ CREATE TABLE IF NOT EXISTS alerts (
     fleet_id UUID NOT NULL REFERENCES fleets(id),
     robot_id UUID REFERENCES robots(id),
     acknowledged_by_id UUID REFERENCES system_admins(id)
+);
+
+-- Dispatch Override Logs table (US10 manual reassignment audit)
+CREATE TABLE IF NOT EXISTS dispatch_override_logs (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    parcel_id BIGINT NOT NULL REFERENCES parcels(id) ON DELETE CASCADE,
+    previous_robot_id UUID REFERENCES robots(id),
+    new_robot_id UUID NOT NULL REFERENCES robots(id),
+    performed_by_id UUID NOT NULL REFERENCES system_admins(id),
+    note VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
 );
 
 -- -----------------------------------------------------------------------------

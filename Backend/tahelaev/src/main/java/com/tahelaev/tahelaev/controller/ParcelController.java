@@ -1,8 +1,12 @@
 package com.tahelaev.tahelaev.controller;
 
+import com.tahelaev.tahelaev.dto.DispatchOverrideLogDto;
+import com.tahelaev.tahelaev.dto.ManualReassignRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
+import com.tahelaev.tahelaev.dto.ParcelPriorityUpdateDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
+import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.ParcelService;
 import com.tahelaev.tahelaev.service.ParcelStatusStream;
 import jakarta.validation.Valid;
@@ -17,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -31,6 +36,7 @@ public class ParcelController {
     static final String USER_HEADER = "X-User-Id";
 
     private final ParcelService parcelService;
+    private final DispatchService dispatchService;
     private final ParcelStatusStream parcelStatusStream;
 
     @PostMapping
@@ -81,5 +87,42 @@ public class ParcelController {
             @PathVariable Long id,
             @Valid @RequestBody ParcelStatusUpdateDto request) {
         return ResponseEntity.ok(parcelService.updateStatus(id, request));
+    }
+
+    @PostMapping("/{id}/reassign")
+    public ResponseEntity<ParcelDto> reassignParcel(
+            @PathVariable Long id,
+            @Valid @RequestBody ManualReassignRequestDto request) {
+        return ResponseEntity.ok(dispatchService.manualReassignAndGetDto(
+                id,
+                request.getNewRobotId(),
+                request.getNote(),
+                request.getSystemAdminId()));
+    }
+
+    @PatchMapping("/{id}/priority")
+    public ResponseEntity<ParcelDto> updatePriority(
+            @PathVariable Long id,
+            @Valid @RequestBody ParcelPriorityUpdateDto request,
+            @RequestParam(required = false) UUID systemAdminId) {
+        return ResponseEntity.ok(dispatchService.reprioritizeOrder(id, request.getUrgent(), systemAdminId));
+    }
+
+    @GetMapping("/{id}/reassignments")
+    public ResponseEntity<List<DispatchOverrideLogDto>> getReassignmentLogs(@PathVariable Long id) {
+        return ResponseEntity.ok(dispatchService.getReassignmentLogs(id));
+    }
+
+    @PostMapping("/{id}/dispatch")
+    public ResponseEntity<ParcelDto> dispatchParcel(@PathVariable Long id) {
+        return ResponseEntity.ok(parcelService.toDto(dispatchService.dispatchParcelById(id)));
+    }
+
+    @PostMapping("/fleet/{fleetId}/dispatch-waiting")
+    public ResponseEntity<List<ParcelDto>> dispatchWaitingOrders(@PathVariable UUID fleetId) {
+        List<ParcelDto> result = dispatchService.processWaitingOrders(fleetId).stream()
+                .map(parcelService::toDto)
+                .toList();
+        return ResponseEntity.ok(result);
     }
 }
