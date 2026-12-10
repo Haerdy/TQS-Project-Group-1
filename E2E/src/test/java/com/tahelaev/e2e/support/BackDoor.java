@@ -153,6 +153,26 @@ public final class BackDoor {
         return null;
     }
 
+    /** The hospital with that name, as the Platform Admin sees it; null if there is none. */
+    public JsonObject hospitalNamed(String name) {
+        APIResponse response = as(Persona.PLATFORM_ADMIN).get("/api/fleets");
+        if (response.status() != 200) {
+            throw new IllegalStateException("Listing hospitals answered " + response.status() + ": " + response.text());
+        }
+        for (var fleet : JsonParser.parseString(response.text()).getAsJsonArray()) {
+            if (name.equals(fleet.getAsJsonObject().get("fleetName").getAsString())) {
+                return fleet.getAsJsonObject();
+            }
+        }
+        return null;
+    }
+
+    /** A hospital's revenue report for a month (US12), as the Platform Admin sees it. */
+    public JsonObject monthlyReport(Persona.Hospital hospital, int year, int month) {
+        return json(as(Persona.PLATFORM_ADMIN).get(
+                "/api/pricing/reports/" + hospital.fleetId + "?year=" + year + "&month=" + month), 200);
+    }
+
     private APIRequestContext adminFor(JsonObject order) {
         return as(Persona.adminOf(Persona.Hospital.withFleetId(order.get("fleetId").getAsString())));
     }
