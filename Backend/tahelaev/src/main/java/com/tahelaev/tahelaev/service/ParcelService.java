@@ -333,6 +333,7 @@ public class ParcelService {
                 .hospitalFeeAmount(cost.getHospitalFeeAmount())
                 .platformPercent(cost.getPlatformPercent())
                 .platformFeeAmount(cost.getPlatformFeeAmount())
+                .platformRobotMonthlyFee(cost.getPlatformRobotMonthlyFee())
                 .totalAmount(cost.getTotalAmount())
                 .build();
     }

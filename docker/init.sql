@@ -118,6 +118,7 @@ CREATE TABLE IF NOT EXISTS parcels (
     hospital_percent REAL,
     hospital_fee_amount REAL,
     platform_percent REAL,
+    platform_robot_monthly_fee REAL,
     platform_fee_amount REAL,
     total_amount REAL,
     end_user_id UUID REFERENCES end_users(id),
