@@ -14,6 +14,7 @@ import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
+import com.tahelaev.tahelaev.event.RobotReleasedEvent;
 import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.InvalidStateException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
@@ -232,7 +233,7 @@ class ParcelServiceUS08Test {
     @Requirement("TG-15")
     void cancelParcel_whenAssigned_makesTheRobotAvailableAgain() {
         Robot robot = Standard.builder().id(UUID.randomUUID()).name("R-01").maxWeight(10f)
-                .status(RobotStatus.EN_ROUTE).curWeight(0.3f).currentParcel(parcel).build();
+                .status(RobotStatus.EN_ROUTE).curWeight(0.3f).currentParcel(parcel).fleet(fleet).build();
         parcel.setStatus(ParcelStatus.ASSIGNED);
         parcel.setRobot(robot);
         whenLookingUp(owner);
@@ -244,6 +245,8 @@ class ParcelServiceUS08Test {
         assertThat(robot.getCurWeight()).isZero();
         assertThat(parcel.getRobot()).isNull();
         verify(robotRepository).save(robot);
+        // BR11: the freed robot is offered to the hospital's next waiting order.
+        verify(eventPublisher).publishEvent(new RobotReleasedEvent(fleet.getId()));
     }
 
     @ParameterizedTest(name = "{0} -> {1}")

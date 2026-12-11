@@ -43,7 +43,7 @@ class FleetServiceOnboardingTest {
         when(fleets.save(any(Fleet.class))).thenAnswer(call -> call.getArgument(0));
 
         var result = service.createFleet(FleetCreateRequestDto.builder().fleetName(" Hospital Alfa ")
-                .pickupAddress(" Farmácia Alfa ").systemAdminName("Alfa Admin").systemAdminEmail("ADMIN@ALFA.TEST")
+                .pickupAddress(" Farmácia Alfa ").pickupLatitude(40.634).pickupLongitude(-8.656).systemAdminName("Alfa Admin").systemAdminEmail("ADMIN@ALFA.TEST")
                 .systemAdminPassword("secret").build());
 
         ArgumentCaptor<Fleet> saved = ArgumentCaptor.forClass(Fleet.class);
@@ -52,6 +52,8 @@ class FleetServiceOnboardingTest {
         assertEquals("admin@alfa.test", result.getSystemAdminEmail());
         assertEquals("Farmácia Alfa", saved.getValue().getPickupAddress());
         assertEquals("Farmácia Alfa", result.getPickupAddress());
+        assertEquals(40.634, result.getPickupLatitude());
+        assertEquals(-8.656, result.getPickupLongitude());
         assertTrue(new BCryptPasswordEncoder().matches("secret", saved.getValue().getSystemAdmin().getPassword()));
         assertTrue(saved.getValue().getRobots().isEmpty());
         assertTrue(saved.getValue().getParcels().isEmpty());

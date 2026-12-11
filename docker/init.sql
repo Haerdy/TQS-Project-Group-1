@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS fleets (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     fleet_name VARCHAR(255) NOT NULL UNIQUE,
     pickup_address VARCHAR(255),
+    pickup_latitude DOUBLE PRECISION,
+    pickup_longitude DOUBLE PRECISION,
     no_of_robots INTEGER NOT NULL DEFAULT 0,
     no_of_active_robots INTEGER NOT NULL DEFAULT 0,
     system_admin_id UUID REFERENCES system_admins(id),
@@ -242,10 +244,10 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- C. Insert Fleets
-INSERT INTO fleets (id, fleet_name, pickup_address, no_of_robots, no_of_active_robots, system_admin_id, platform_manager_id)
+INSERT INTO fleets (id, fleet_name, pickup_address, pickup_latitude, pickup_longitude, no_of_robots, no_of_active_robots, system_admin_id, platform_manager_id)
 VALUES 
-    ('11111111-1111-1111-1111-111111111111', 'Hospital Central de Aveiro', 'Farmácia Hospitalar Central Aveiro', 5, 5, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
-    ('22222222-2222-2222-2222-222222222222', 'Hospital Universitário de Coimbra', 'Farmácia Geral HUC Coimbra', 5, 5, 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    ('11111111-1111-1111-1111-111111111111', 'Hospital Central de Aveiro', 'Farmácia Hospitalar Central Aveiro', 40.6340, -8.6560, 5, 5, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+    ('22222222-2222-2222-2222-222222222222', 'Hospital Universitário de Coimbra', 'Farmácia Geral HUC Coimbra', 40.2206, -8.4126, 5, 5, 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
 ON CONFLICT (id) DO NOTHING;
 
 -- D. Insert Instance Price Policies for Fleets

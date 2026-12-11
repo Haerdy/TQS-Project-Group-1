@@ -21,6 +21,10 @@ public class FleetCreateRequestDto {
     @NotBlank(message = "Pickup address is required")
     private String pickupAddress;
 
+    /** Optional coordinates of the pickup point; without them dispatch cannot rank robots by distance. */
+    private Double pickupLatitude;
+    private Double pickupLongitude;
+
     @NotBlank(message = "System admin name is required")
     private String systemAdminName;
 

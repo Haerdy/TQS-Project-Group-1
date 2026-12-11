@@ -26,6 +26,15 @@ Feature: Delivery order management
     And I confirm the order
     Then the order is picked up at "Main Pharmacy"
 
+  @US06 @US09
+  Scenario: A confirmed order is given a robot automatically
+    Given "Hospital Alfa" has an idle robot ready to deliver
+    And the catalogue has "Paracetamol 500 mg" (0.1 kg, 3.50 €) and "Ibuprofen 400 mg" (0.1 kg, 4.00 €)
+    When I add 1 "Paracetamol 500 mg" and 1 "Ibuprofen 400 mg"
+    And I confirm the order
+    Then the order is saved with status "Assigned" and total weight 0.2 kg
+    And the order has a robot on its way
+
   @US06 @BR4
   Scenario: A temperature-sensitive item requires refrigerated transport
     When I add 1 "Insulin pen" (temperature-sensitive) to my cart

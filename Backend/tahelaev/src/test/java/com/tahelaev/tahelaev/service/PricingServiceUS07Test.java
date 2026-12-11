@@ -1,18 +1,14 @@
 package com.tahelaev.tahelaev.service;
 
-import com.tahelaev.tahelaev.domain.Medicine;
-import org.mockito.Spy;
-import java.util.HashMap;
-import java.util.Map;
-
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.domain.Item;
+import com.tahelaev.tahelaev.domain.Medicine;
+import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.PlatformManager;
 import com.tahelaev.tahelaev.domain.PlatformPricePolicy;
-import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.MonthlyRevenueReportDto;
 import com.tahelaev.tahelaev.dto.PricePreviewRequestDto;
@@ -21,6 +17,7 @@ import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -28,9 +25,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 

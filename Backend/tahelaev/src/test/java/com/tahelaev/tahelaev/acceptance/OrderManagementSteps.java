@@ -11,6 +11,7 @@ import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.repository.EndUserRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.PlatformManagerRepository;
@@ -113,6 +114,18 @@ public class OrderManagementSteps {
     @When("I add {int} {string} \\(temperature-sensitive) to my cart")
     public void iAddATemperatureSensitiveMedicine(int quantity, String name) {
         addToCart(name, quantity);
+    }
+
+    @Given("{string} has an idle robot ready to deliver")
+    public void hasAnIdleRobotReadyToDeliver(String hospital) {
+        robotRepository.save(Standard.builder()
+                .name("R-IDLE").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0).battery(100f)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE).fleet(fleet).build());
+    }
+
+    @Then("the order has a robot on its way")
+    public void theOrderHasARobotOnItsWay() throws Exception {
+        response.andExpect(jsonPath("$.robotId").isNotEmpty());
     }
 
     @And("{string} collects its orders at {string}")

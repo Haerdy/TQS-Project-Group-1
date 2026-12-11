@@ -4,6 +4,7 @@ import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Item;
+import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
@@ -17,7 +18,9 @@ import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
+import com.tahelaev.tahelaev.event.OrderCreatedEvent;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
+import com.tahelaev.tahelaev.event.RobotReleasedEvent;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
@@ -109,6 +112,8 @@ public class ParcelService {
                 .needsRefrigeration(needsRefrigeration)
                 // The hospital decides where its robots collect orders, never the client.
                 .pickupAddress(fleet.effectivePickupAddress())
+                .pickupLocation(fleet.getPickupLocation() == null ? null
+                        : new Location(fleet.getPickupLocation().getLatitude(), fleet.getPickupLocation().getLongitude()))
                 .deliveryAddress(request.getDeliveryAddress())
                 .pickupDeadline(request.getPickupDeadline())
                 .isUrgent(request.isUrgent())
@@ -123,7 +128,10 @@ public class ParcelService {
         parcel.getItems().addAll(items);
         recordStatus(parcel, ParcelStatus.CREATED, createdAt);
 
-        return toDto(parcelRepository.save(parcel));
+        Parcel saved = parcelRepository.save(parcel);
+        // US09: try to assign a robot right away; the response then shows ASSIGNED and the robot.
+        eventPublisher.publishEvent(new OrderCreatedEvent(saved));
+        return toDto(saved);
     }
 
     /**
@@ -155,7 +163,7 @@ public class ParcelService {
             default -> throw new InvalidStateException(CANNOT_CANCEL);
         }
         changeStatus(parcel, ParcelStatus.CANCELLED);
-        // TODO(TG-16): once dispatch exists, a freed robot should pick up the next waiting order.
+        // The freed robot is offered to the next waiting order (RobotReleasedEvent, BR11).
         return toDto(parcelRepository.save(parcel));
     }
 
@@ -294,6 +302,7 @@ public class ParcelService {
         robot.setStatus(RobotStatus.IDLE);
         robotRepository.save(robot);
         parcel.setRobot(null);
+        if (robot.getFleet() != null) eventPublisher.publishEvent(new RobotReleasedEvent(robot.getFleet().getId()));
     }
 
     private static void recordStatus(Parcel parcel, ParcelStatus status, LocalDateTime changedAt) {

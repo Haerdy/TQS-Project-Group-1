@@ -104,6 +104,15 @@ class AuthSmokeIntegrationTest {
     @AfterEach
     void tearDown() {
         for (Fleet fleet : List.of(aveiro, coimbra)) {
+            // Automatic dispatch may have given an order a robot; unlink them before deleting either.
+            robotRepository.findByFleetId(fleet.getId()).forEach(robot -> {
+                robot.setCurrentParcel(null);
+                robotRepository.save(robot);
+            });
+            parcelRepository.findByFleetId(fleet.getId()).forEach(parcel -> {
+                parcel.setRobot(null);
+                parcelRepository.save(parcel);
+            });
             parcelRepository.deleteAll(parcelRepository.findByFleetId(fleet.getId()));
             robotRepository.deleteAll(robotRepository.findByFleetId(fleet.getId()));
             endUserRepository.deleteAll(endUserRepository.findByFleetId(fleet.getId()));

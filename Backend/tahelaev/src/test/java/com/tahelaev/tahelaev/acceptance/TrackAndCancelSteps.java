@@ -88,9 +88,11 @@ public class TrackAndCancelSteps {
                 .baseKmFee(1.50f).refrigeratedKmFee(2.00f).parcelPercentFee(10f).fleet(newFleet).build());
         fleet = fleetRepository.save(newFleet);
         me = endUser();
+        // Active, so the order passes BR3/BR4, but charging, so automatic dispatch (US09) leaves it CREATED
+        // and each scenario can move it through the statuses it is about.
         robotRepository.save(Standard.builder()
                 .name("R-01").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0)
-                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE).fleet(fleet).build());
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.CHARGING).fleet(fleet).build());
 
         CatalogueFixture.put(medicineRepository, "Paracetamol 500 mg", 3.5, 0.1, false);
         // Placed through the API, so its history starts with CREATED exactly as in production.

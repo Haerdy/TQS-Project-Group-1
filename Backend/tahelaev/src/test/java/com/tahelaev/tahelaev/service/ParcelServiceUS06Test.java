@@ -1,14 +1,10 @@
 package com.tahelaev.tahelaev.service;
 
-import com.tahelaev.tahelaev.domain.Medicine;
-import org.mockito.Spy;
-import java.util.HashMap;
-import java.util.Map;
-
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
+import com.tahelaev.tahelaev.domain.Medicine;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
@@ -18,22 +14,28 @@ import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.event.OrderCreatedEvent;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.EndUserRepository;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -43,6 +45,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -66,6 +69,9 @@ class ParcelServiceUS06Test {
 
     @Spy
     private MedicineCatalogue medicineCatalogue = TestCatalogues.backedBy(medicines);
+
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     private ParcelService parcelService;
@@ -110,6 +116,25 @@ class ParcelServiceUS06Test {
         ParcelDto order = parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
 
         assertThat(order.getPickupAddress()).isEqualTo("Main Pharmacy");
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_asksForAutomaticDispatchAndUsesTheHospitalsPickupCoordinates() {
+        fleet.setPickupLocation(new com.tahelaev.tahelaev.domain.Location(40.634, -8.656));
+        activeRobots(standard(10f));
+
+        ParcelDto order = parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+
+        ArgumentCaptor<Object> events = ArgumentCaptor.forClass(Object.class);
+        verify(eventPublisher, atLeastOnce()).publishEvent(events.capture());
+        assertThat(events.getAllValues()).anySatisfy(event -> {
+            assertThat(event).isInstanceOf(OrderCreatedEvent.class);
+            Parcel created = ((OrderCreatedEvent) event).parcel();
+            assertThat(created.getPickupLocation().getLatitude()).isEqualTo(40.634);
+            assertThat(created.getPickupLocation().getLongitude()).isEqualTo(-8.656);
+        });
+        assertThat(order.getStatus()).isEqualTo(ParcelStatus.CREATED);
     }
 
     @Test

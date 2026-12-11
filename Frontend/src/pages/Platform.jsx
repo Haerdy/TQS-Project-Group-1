@@ -16,7 +16,13 @@ export function Hospitals({ user, onSupport }) {
     setFormError(null);
     setOk(null);
     try {
-      const fleet = await api.createFleet({ ...form, platformManagerId: user.id });
+      const coordinate = (v) => (v === '' || v == null ? null : Number(v));
+      const fleet = await api.createFleet({
+        ...form,
+        pickupLatitude: coordinate(form.pickupLatitude),
+        pickupLongitude: coordinate(form.pickupLongitude),
+        platformManagerId: user.id,
+      });
       setOk(`"${fleet.fleetName}" created.`);
       setForm({ fleetName: '', pickupAddress: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
       reload();
@@ -57,6 +63,10 @@ export function Hospitals({ user, onSupport }) {
         <form className="stack-sm" onSubmit={submit}>
           <label className="field"><span>Hospital name</span><input className="input" value={form.fleetName} onChange={set('fleetName')} required /></label>
           <label className="field"><span>Pickup point (pharmacy)</span><input className="input" value={form.pickupAddress} onChange={set('pickupAddress')} required /></label>
+          <div className="row">
+            <label className="field"><span>Pickup latitude (optional)</span><input className="input" type="number" step="any" value={form.pickupLatitude ?? ''} onChange={set('pickupLatitude')} /></label>
+            <label className="field"><span>Pickup longitude (optional)</span><input className="input" type="number" step="any" value={form.pickupLongitude ?? ''} onChange={set('pickupLongitude')} /></label>
+          </div>
           <label className="field"><span>System Admin name</span><input className="input" value={form.systemAdminName} onChange={set('systemAdminName')} required /></label>
           <label className="field"><span>System Admin email</span><input className="input" type="email" value={form.systemAdminEmail} onChange={set('systemAdminEmail')} required /></label>
           <label className="field"><span>Initial password</span><input className="input" type="password" value={form.systemAdminPassword} onChange={set('systemAdminPassword')} required /></label>
