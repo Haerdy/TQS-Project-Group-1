@@ -21,6 +21,8 @@ jobs:
     timeout-minutes: 15
     env:
       SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      XRAY_CLIENT_ID: ${{ secrets.XRAY_CLIENT_ID }}
+      XRAY_CLIENT_SECRET: ${{ secrets.XRAY_CLIENT_SECRET }}
 
     services:
       postgres:
@@ -78,8 +80,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.qualitygate.wait=true
 
+      # Imports JUnit results to Xray when credentials and XML report are available.
+      # Fails the job on Xray API errors so import regressions are never silent.
       - name: Import test results to Xray
-        if: always()
+        if: >-
+          !cancelled() &&
+          env.XRAY_CLIENT_ID != '' &&
+          env.XRAY_CLIENT_SECRET != '' &&
+          hashFiles('Backend/tahelaev/target/TEST-junit-jupiter.xml') != ''
         uses: mikepenz/xray-action@v3.3.1
         with:
           username: ${{ secrets.XRAY_CLIENT_ID }}
@@ -89,6 +97,7 @@ jobs:
           testPaths: "Backend/tahelaev/target/TEST-junit-jupiter.xml"
           testExecKey: "TG-226"
           xrayCloud: true
+          failOnImportError: true
       - name: Upload test and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
