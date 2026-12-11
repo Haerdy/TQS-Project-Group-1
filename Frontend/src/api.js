@@ -103,6 +103,9 @@ export const api = {
   cancelOrder: (id) => request('POST', `/parcels/${id}/cancel`),
   watchOrder: (id, onChange) => watch(`/parcels/${id}/events`, onChange),
 
+  // Medicine catalogue (US06): prices are always set by the server
+  medicines: () => request('GET', '/medicines'),
+
   // Pricing (US07, US12)
   previewPrice: (body) => request('POST', '/pricing/preview', body),
   monthlyReport: (fleetId, year, month) =>

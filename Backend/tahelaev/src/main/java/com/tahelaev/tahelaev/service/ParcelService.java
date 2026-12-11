@@ -11,7 +11,6 @@ import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.domain.SystemAdmin;
 import com.tahelaev.tahelaev.domain.User;
 import com.tahelaev.tahelaev.dto.DeliveryCostDto;
-import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.ItemDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
@@ -75,6 +74,7 @@ public class ParcelService {
     private final RobotRepository robotRepository;
     private final UserRepository userRepository;
     private final PricingService pricingService;
+    private final MedicineCatalogue medicineCatalogue;
     private final ApplicationEventPublisher eventPublisher;
 
     /**
@@ -92,7 +92,8 @@ public class ParcelService {
             throw new ResourceNotFoundException(HOSPITAL_NOT_FOUND);
         }
 
-        List<Item> items = request.getItems().stream().map(this::toItem).toList();
+        // Prices, weights and cold-chain needs come from the catalogue, never from the request (BR3, BR4, BR7).
+        List<Item> items = medicineCatalogue.toItems(request.getItems());
         float totalWeight = (float) items.stream().mapToDouble(item -> item.getWeight() * item.getQuantity()).sum();
         boolean needsRefrigeration = items.stream().anyMatch(Item::isTempSensitive);
 
@@ -318,18 +319,6 @@ public class ParcelService {
         if (totalWeight > largestCapacity) {
             throw new BusinessRuleViolationException(TOO_HEAVY);
         }
-    }
-
-    private Item toItem(ItemCreateDto dto) {
-        return Item.builder()
-                .name(dto.getName())
-                .value(dto.getValue())
-                .iva(dto.getIva())
-                .weight(dto.getWeight())
-                .quantity(dto.getQuantity() == null ? 1 : dto.getQuantity())
-                .isTempSensitive(dto.isTempSensitive())
-                .temp(dto.getTemp())
-                .build();
     }
 
     private static ItemDto toDto(Item item) {

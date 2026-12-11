@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.CatalogueFixture;
+import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
@@ -45,6 +47,9 @@ public class OrderManagementSteps {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MedicineRepository medicineRepository;
     @Autowired
     private PlatformManagerRepository platformManagerRepository;
     @Autowired
@@ -217,9 +222,11 @@ public class OrderManagementSteps {
 
     private void addToCart(String name, int quantity) {
         Medicine medicine = catalogue.get(name);
+        CatalogueFixture.put(medicineRepository, name, medicine.price(), medicine.weightKg(), medicine.tempSensitive());
+        // Only the name and quantity matter: price and weight come from the server's catalogue.
         cart.add("""
-                {"name": "%s", "value": %s, "iva": 0, "weight": %s, "quantity": %d, "isTempSensitive": %s}
-                """.formatted(name, medicine.price(), medicine.weightKg(), quantity, medicine.tempSensitive()));
+                {"name": "%s", "quantity": %d}
+                """.formatted(name, quantity));
     }
 
     private String orderJson() {

@@ -148,6 +148,18 @@ CREATE TABLE IF NOT EXISTS parcel_status_changes (
 );
 CREATE INDEX IF NOT EXISTS idx_parcel_status_changes_parcel ON parcel_status_changes (parcel_id, changed_at);
 
+-- Medicine catalogue: the only source of item prices, weights and cold-chain needs (US07, BR7).
+-- Rows are inserted by the backend on start-up (MedicineCatalogueSeeder) when the table is empty.
+CREATE TABLE IF NOT EXISTS medicines (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) NOT NULL UNIQUE,
+    value REAL NOT NULL,
+    iva REAL NOT NULL,
+    weight REAL NOT NULL,
+    is_temp_sensitive BOOLEAN NOT NULL,
+    temp REAL
+);
+
 -- Items table
 CREATE TABLE IF NOT EXISTS items (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),

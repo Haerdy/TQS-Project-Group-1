@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.CatalogueFixture;
+import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.jayway.jsonpath.JsonPath;
@@ -50,6 +52,9 @@ public class TrackAndCancelSteps {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MedicineRepository medicineRepository;
     @Autowired
     private PlatformManagerRepository platformManagerRepository;
     @Autowired
@@ -87,6 +92,7 @@ public class TrackAndCancelSteps {
                 .name("R-01").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0)
                 .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE).fleet(fleet).build());
 
+        CatalogueFixture.put(medicineRepository, "Paracetamol 500 mg", 3.5, 0.1, false);
         // Placed through the API, so its history starts with CREATED exactly as in production.
         String created = mockMvc.perform(post("/api/parcels")
                         .contentType(MediaType.APPLICATION_JSON)

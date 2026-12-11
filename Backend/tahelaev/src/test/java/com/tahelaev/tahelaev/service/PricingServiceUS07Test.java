@@ -1,5 +1,10 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.domain.Medicine;
+import org.mockito.Spy;
+import java.util.HashMap;
+import java.util.Map;
+
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -41,6 +46,11 @@ class PricingServiceUS07Test {
 
     @Mock
     private ParcelRepository parcelRepository;
+
+    private final Map<String, Medicine> medicines = new HashMap<>();
+
+    @Spy
+    private MedicineCatalogue medicineCatalogue = TestCatalogues.backedBy(medicines);
 
     @InjectMocks
     private PricingService pricingService;
@@ -229,8 +239,10 @@ class PricingServiceUS07Test {
                 .build();
     }
 
-    private static ItemCreateDto item(String name, float value, boolean tempSensitive) {
-        return ItemCreateDto.builder().name(name).value(value).weight(0.1f).isTempSensitive(tempSensitive).build();
+    /** Puts the medicine in the catalogue at this price and returns an order line for it. */
+    private ItemCreateDto item(String name, float value, boolean tempSensitive) {
+        medicines.put(name, TestCatalogues.medicine(name, value, 0.1f, tempSensitive));
+        return ItemCreateDto.builder().name(name).build();
     }
 
     static Fleet fleetWithPolicies(float baseRate, float refrigeratedRate, float hospitalPercent,

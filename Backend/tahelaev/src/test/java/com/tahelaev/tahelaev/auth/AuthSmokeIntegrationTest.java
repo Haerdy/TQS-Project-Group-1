@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.auth;
 
+import com.tahelaev.tahelaev.CatalogueFixture;
+import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.domain.Parcel;
@@ -57,6 +59,7 @@ class AuthSmokeIntegrationTest {
     @Autowired private FleetRepository fleetRepository;
     @Autowired private EndUserRepository endUserRepository;
     @Autowired private ParcelRepository parcelRepository;
+    @Autowired private MedicineRepository medicineRepository;
     @Autowired private RobotRepository robotRepository;
     @Autowired private UserService userService;
     @Autowired private PlatformManagerRepository platformManagerRepository;
@@ -130,6 +133,7 @@ class AuthSmokeIntegrationTest {
     @Test
     void createParcelIgnoresEndUserIdAndFleetIdFromBodyAndUsesSession() throws Exception {
         MockHttpSession session = loginAs("maria" + suffix + "@test");
+        CatalogueFixture.put(medicineRepository, "Paracetamol", 3.5, 0.1, false);
 
         // enduser1 (Aveiro) tries to place an order for enduser3 (Coimbra) at the Coimbra fleet.
         String body = ("""

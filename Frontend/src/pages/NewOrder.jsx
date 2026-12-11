@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { CATALOGUE, FLEETS } from '../seed';
+import { FLEETS } from '../seed';
 import { Alert, Card, euro } from '../components/ui';
 
 /** US06 (build and confirm an order) + US07 (itemized price preview). */
@@ -16,14 +16,24 @@ export default function NewOrder({ user, onCreated }) {
   const [previewError, setPreviewError] = useState(null);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // Prices, weights and cold-chain needs come from the server's catalogue (US07, BR7).
+  const [catalogue, setCatalogue] = useState([]);
+  const [catalogueError, setCatalogueError] = useState(null);
+
+  useEffect(() => {
+    api.medicines().then(setCatalogue).catch((e) => setCatalogueError(e.message));
+  }, []);
 
   const items = useMemo(
     () =>
       Object.entries(cart)
         .filter(([, q]) => q > 0)
-        .map(([name, quantity]) => ({ ...CATALOGUE.find((c) => c.name === name), quantity })),
-    [cart]
+        .map(([name, quantity]) => ({ ...catalogue.find((c) => c.name === name), quantity }))
+        .filter((i) => i.name),
+    [cart, catalogue]
   );
+  // The server only needs which medicines and how many; it prices them itself.
+  const lines = useMemo(() => items.map(({ name, quantity }) => ({ name, quantity })), [items]);
   const weight = items.reduce((s, i) => s + i.weight * i.quantity, 0);
   const needsCold = items.some((i) => i.isTempSensitive);
 
@@ -36,7 +46,7 @@ export default function NewOrder({ user, onCreated }) {
     }
     const t = setTimeout(() => {
       api
-        .previewPrice({ fleetId: user.fleetId, distanceKm: Number(distanceKm), items })
+        .previewPrice({ fleetId: user.fleetId, distanceKm: Number(distanceKm), items: lines })
         .then((p) => {
           setPreview(p);
           setPreviewError(null);
@@ -47,7 +57,7 @@ export default function NewOrder({ user, onCreated }) {
         });
     }, 250);
     return () => clearTimeout(t);
-  }, [items, distanceKm, user.fleetId]);
+  }, [lines, distanceKm, user.fleetId]);
 
   const change = (name, delta) =>
     setCart((c) => ({ ...c, [name]: Math.max(0, (c[name] || 0) + delta) }));
@@ -64,7 +74,7 @@ export default function NewOrder({ user, onCreated }) {
         deliveryAddress: destination,
         distanceKm: Number(distanceKm),
         isUrgent: urgent,
-        items,
+        items: lines,
       });
       setCart({});
       onCreated(order);
@@ -75,7 +85,7 @@ export default function NewOrder({ user, onCreated }) {
     }
   };
 
-  const shown = CATALOGUE.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
+  const shown = catalogue.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="grid-2">
@@ -90,6 +100,7 @@ export default function NewOrder({ user, onCreated }) {
           />
         }
       >
+        {catalogueError && <Alert kind="error">{catalogueError}</Alert>}
         <ul className="catalogue">
           {shown.map((m) => (
             <li key={m.name}>
