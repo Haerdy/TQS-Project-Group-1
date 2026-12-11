@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -51,6 +52,10 @@ class PricingServiceUS07Test {
 
     @Spy
     private MedicineCatalogue medicineCatalogue = TestCatalogues.backedBy(medicines);
+
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
 
     @InjectMocks
     private PricingService pricingService;

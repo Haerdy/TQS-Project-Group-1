@@ -9,8 +9,11 @@ export default function NewOrder({ user, onCreated }) {
   const [cart, setCart] = useState({}); // name -> quantity
   // The hospital sets where its robots collect orders; the server ignores any pickup sent by the client.
   const pickup = user.pickupAddress ?? fleet?.pickup ?? fleet?.fleetName ?? '';
+  // The typed text, and the address actually priced. The server geocodes the destination and measures
+  // the route itself (BR7); Nominatim's policy forbids lookups on every keystroke, so the priced address
+  // only changes when the field loses focus.
+  const [destinationDraft, setDestinationDraft] = useState(user.address ?? '');
   const [destination, setDestination] = useState(user.address ?? '');
-  const [distanceKm, setDistanceKm] = useState(2);
   const [urgent, setUrgent] = useState(false);
   const [search, setSearch] = useState('');
   const [preview, setPreview] = useState(null);
@@ -40,14 +43,14 @@ export default function NewOrder({ user, onCreated }) {
 
   // The preview follows the cart (US07): recalculate whenever it changes.
   useEffect(() => {
-    if (!items.length || !(distanceKm > 0)) {
+    if (!items.length || !destination.trim()) {
       setPreview(null);
       setPreviewError(null);
       return;
     }
     const t = setTimeout(() => {
       api
-        .previewPrice({ fleetId: user.fleetId, distanceKm: Number(distanceKm), items: lines })
+        .previewPrice({ fleetId: user.fleetId, deliveryAddress: destination, items: lines })
         .then((p) => {
           setPreview(p);
           setPreviewError(null);
@@ -58,7 +61,7 @@ export default function NewOrder({ user, onCreated }) {
         });
     }, 250);
     return () => clearTimeout(t);
-  }, [lines, distanceKm, user.fleetId]);
+  }, [lines, destination, user.fleetId]);
 
   const change = (name, delta) =>
     setCart((c) => ({ ...c, [name]: Math.max(0, (c[name] || 0) + delta) }));
@@ -71,8 +74,7 @@ export default function NewOrder({ user, onCreated }) {
       const order = await api.createOrder({
         endUserId: user.id,
         fleetId: user.fleetId,
-        deliveryAddress: destination,
-        distanceKm: Number(distanceKm),
+        deliveryAddress: destinationDraft,
         isUrgent: urgent,
         items: lines,
       });
@@ -135,20 +137,16 @@ export default function NewOrder({ user, onCreated }) {
           </div>
           <label className="field">
             <span>Destination</span>
-            <input className="input" value={destination} onChange={(e) => setDestination(e.target.value)} />
+            <input
+              className="input"
+              value={destinationDraft}
+              onChange={(e) => setDestinationDraft(e.target.value)}
+              onBlur={() => setDestination(destinationDraft.trim())}
+              required
+            />
+            {preview && <span className="muted small">Route from the pharmacy: {preview.distanceKm} km</span>}
           </label>
           <div className="row">
-            <label className="field">
-              <span>Route distance (km)</span>
-              <input
-                className="input"
-                type="number"
-                min="0.1"
-                step="0.1"
-                value={distanceKm}
-                onChange={(e) => setDistanceKm(e.target.value)}
-              />
-            </label>
             <label className="field">
               <span>Priority</span>
               <div className="segmented">

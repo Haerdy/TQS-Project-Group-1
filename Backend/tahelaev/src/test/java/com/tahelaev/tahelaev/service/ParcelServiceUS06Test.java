@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.EndUser;
@@ -72,6 +73,10 @@ class ParcelServiceUS06Test {
 
     @Mock
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
+
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
 
     @InjectMocks
     private ParcelService parcelService;

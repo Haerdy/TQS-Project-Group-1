@@ -10,6 +10,7 @@ import com.tahelaev.tahelaev.dto.PlatformPricePolicyDto;
 import com.tahelaev.tahelaev.dto.MonthlyRevenueReportDto;
 import com.tahelaev.tahelaev.dto.PricePreviewRequestDto;
 import com.tahelaev.tahelaev.dto.PricePreviewResponseDto;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
@@ -46,6 +47,7 @@ public class PricingService {
     private final ParcelRepository parcelRepository;
     private final PlatformPricePolicyRepository platformPricePolicyRepository;
     private final MedicineCatalogue medicineCatalogue;
+    private final RoutePlanner routePlanner;
 
     @Transactional(readOnly = true)
     public PricePreviewResponseDto calculatePricePreview(PricePreviewRequestDto request) {
@@ -55,7 +57,9 @@ public class PricingService {
         // Prices and cold-chain needs come from the catalogue, never from the request (BR7).
         List<Item> items = medicineCatalogue.toItems(request.getItems());
         boolean needsRefrigeration = items.stream().anyMatch(Item::isTempSensitive);
-        DeliveryCost cost = computeDeliveryCost(fleet, request.getDistanceKm(), items, needsRefrigeration);
+        // BR7: the distance is measured by the server from the hospital to the geocoded destination.
+        float distanceKm = routePlanner.plan(fleet, request.getDeliveryAddress(), request.getDistanceKm()).distanceKm();
+        DeliveryCost cost = computeDeliveryCost(fleet, distanceKm, items, needsRefrigeration);
 
         return PricePreviewResponseDto.builder()
                 .medicinesTotal(cost.getParcelItemsTotal())

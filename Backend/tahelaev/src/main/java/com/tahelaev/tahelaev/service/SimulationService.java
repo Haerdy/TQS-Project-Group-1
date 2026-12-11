@@ -6,6 +6,7 @@ import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.dto.LocationDto;
 import com.tahelaev.tahelaev.dto.MalfunctionEventDto;
+import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.SimulationRouteRequestDto;
@@ -17,9 +18,11 @@ import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BadRequestException;
+import com.tahelaev.tahelaev.exception.InvalidStateException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
+
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
@@ -51,6 +54,7 @@ public class SimulationService {
     private final RobotService robotService;
     private final AlertService alertService;
     private final DispatchService dispatchService;
+    private final ParcelService parcelService;
 
     @Value("${tahelaev.simulation.tick-ms:2000}")
     private long tickIntervalMs = 2000L;
@@ -269,31 +273,76 @@ public class SimulationService {
         return List.copyOf(malfunctionHistory);
     }
 
+    /**
+     * An order is carried in two legs: the robot first drives to the hospital's pickup point (the order
+     * is still ASSIGNED), then from there to the destination (IN_TRANSIT). Each arrival moves the order on.
+     */
     private void ensureRouteIfAssignedParcel(Robot robot) {
-        if (robot.getCurrentParcel() == null || activeRoutes.containsKey(robot.getId())) {
+        Parcel parcel = robot.getCurrentParcel();
+        RoutePlan plan = activeRoutes.get(robot.getId());
+        if (plan != null && plan.parcelId != null && (parcel == null || !plan.parcelId.equals(parcel.getId()))) {
+            // The order was cancelled or given to another robot: drop its route.
+            activeRoutes.remove(robot.getId());
+            plan = null;
+        }
+        if (parcel == null || plan != null) {
             return;
         }
-        Parcel parcel = robot.getCurrentParcel();
-        if (parcel.getStatus() == ParcelStatus.ASSIGNED || parcel.getStatus() == ParcelStatus.IN_TRANSIT) {
+        Location start = currentLocation(robot);
+        if (parcel.getStatus() == ParcelStatus.ASSIGNED) {
+            Location pickup = hasCoordinates(parcel.getPickupLocation()) ? parcel.getPickupLocation() : start;
+            Location destination = new Location(pickup.getLatitude(), pickup.getLongitude());
+            activeRoutes.put(robot.getId(), new RoutePlan(start, destination,
+                    DispatchService.distanceToPickupKm(start, destination), parcel.getId(), Leg.TO_PICKUP));
+        } else if (parcel.getStatus() == ParcelStatus.IN_TRANSIT) {
             double distanceKm = (parcel.getDeliveryCost() != null && parcel.getDeliveryCost().getDistanceKm() > 0)
                     ? parcel.getDeliveryCost().getDistanceKm()
                     : 2.0;
-
-            double startLat = robot.getLocation() != null && robot.getLocation().getLatitude() != null
-                    ? robot.getLocation().getLatitude()
-                    : DEFAULT_LAT;
-            double startLon = robot.getLocation() != null && robot.getLocation().getLongitude() != null
-                    ? robot.getLocation().getLongitude()
-                    : DEFAULT_LON;
-
-            double destLat = startLat + (distanceKm / KM_PER_DEGREE_LAT);
-            Location origin = new Location(startLat, startLon);
-            Location destination = new Location(destLat, startLon);
-
-            activeRoutes.put(robot.getId(), new RoutePlan(origin, destination, distanceKm));
-            robot.setLocation(new Location(startLat, startLon));
-            robot.setStatus(RobotStatus.EN_ROUTE);
+            Location destination;
+            if (hasCoordinates(parcel.getDeliveryLocation())) {
+                // The geocoded destination (see RoutePlanner).
+                destination = new Location(parcel.getDeliveryLocation().getLatitude(),
+                        parcel.getDeliveryLocation().getLongitude());
+                distanceKm = Math.max(DispatchService.distanceToPickupKm(start, destination), 0.0);
+            } else {
+                // Without geocoding the destination is placed at the order's distance.
+                destination = new Location(start.getLatitude() + (distanceKm / KM_PER_DEGREE_LAT), start.getLongitude());
+            }
+            activeRoutes.put(robot.getId(), new RoutePlan(start, destination, distanceKm, parcel.getId(),
+                    Leg.TO_DESTINATION));
+        } else {
+            return;
         }
+        robot.setLocation(start);
+        robot.setStatus(RobotStatus.EN_ROUTE);
+    }
+
+    /** Moves the order on when its robot reaches the pickup point (picked up) or the destination (delivered). */
+    private void completeLeg(Robot robot, RoutePlan plan) {
+        activeRoutes.remove(robot.getId());
+        ParcelStatus next = plan.leg == Leg.TO_PICKUP ? ParcelStatus.IN_TRANSIT : ParcelStatus.DELIVERED;
+        try {
+            // Delivering frees the robot (or sends it to charge) and offers it to the waiting orders.
+            parcelService.updateStatus(plan.parcelId, new ParcelStatusUpdateDto(next));
+        } catch (InvalidStateException | ResourceNotFoundException ex) {
+            // The order moved on outside the simulation (e.g. cancelled); just stop driving it.
+            robot.setCurrentParcel(null);
+            robot.setStatus(getBatterySafe(robot) < LOW_BATTERY_THRESHOLD ? RobotStatus.CHARGING : RobotStatus.IDLE);
+        }
+    }
+
+    private static boolean hasCoordinates(Location location) {
+        return location != null && location.getLatitude() != null && location.getLongitude() != null;
+    }
+
+    private static Location currentLocation(Robot robot) {
+        double lat = robot.getLocation() != null && robot.getLocation().getLatitude() != null
+                ? robot.getLocation().getLatitude()
+                : DEFAULT_LAT;
+        double lon = robot.getLocation() != null && robot.getLocation().getLongitude() != null
+                ? robot.getLocation().getLongitude()
+                : DEFAULT_LON;
+        return new Location(lat, lon);
     }
 
     private void advanceRobotMovement(Robot robot) {
@@ -305,7 +354,9 @@ public class SimulationService {
             stepKm = Math.min(remainingKm, DEFAULT_DISTANCE_STEP_KM);
             plan.distanceTraveledKm += stepKm;
 
-            double progress = Math.min(1.0, plan.distanceTraveledKm / plan.totalDistanceKm);
+            double progress = plan.totalDistanceKm <= 0
+                    ? 1.0
+                    : Math.min(1.0, plan.distanceTraveledKm / plan.totalDistanceKm);
             double newLat = plan.origin.getLatitude()
                     + (plan.destination.getLatitude() - plan.origin.getLatitude()) * progress;
             double newLon = plan.origin.getLongitude()
@@ -347,9 +398,13 @@ public class SimulationService {
         }
 
         if (plan != null && plan.arrived) {
-            robot.setStatus(robot.getBattery() < LOW_BATTERY_THRESHOLD
-                    ? RobotStatus.CHARGING
-                    : RobotStatus.IDLE);
+            if (plan.parcelId != null) {
+                completeLeg(robot, plan);
+            } else {
+                robot.setStatus(robot.getBattery() < LOW_BATTERY_THRESHOLD
+                        ? RobotStatus.CHARGING
+                        : RobotStatus.IDLE);
+            }
         }
     }
 
@@ -405,17 +460,28 @@ public class SimulationService {
         return Math.round(value * 100.0f) / 100.0f;
     }
 
+    private enum Leg { TO_PICKUP, TO_DESTINATION }
+
     private static final class RoutePlan {
         private final Location origin;
         private final Location destination;
         private final double totalDistanceKm;
+        /** The order this route carries; null for a manual route from assignRoute. */
+        private final Long parcelId;
+        private final Leg leg;
         private double distanceTraveledKm;
         private boolean arrived;
 
         private RoutePlan(Location origin, Location destination, double totalDistanceKm) {
+            this(origin, destination, totalDistanceKm, null, null);
+        }
+
+        private RoutePlan(Location origin, Location destination, double totalDistanceKm, Long parcelId, Leg leg) {
             this.origin = origin;
             this.destination = destination;
             this.totalDistanceKm = totalDistanceKm;
+            this.parcelId = parcelId;
+            this.leg = leg;
             this.distanceTraveledKm = 0.0;
             this.arrived = false;
         }

@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.service;
 
+import org.mockito.Spy;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Parcel;
@@ -41,6 +43,10 @@ class PricingServiceUS12Test {
     private ParcelRepository parcelRepository;
     @Mock
     private PlatformPricePolicyRepository platformPricePolicyRepository;
+
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
 
     @InjectMocks
     private PricingService pricingService;

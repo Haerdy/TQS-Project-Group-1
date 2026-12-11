@@ -21,6 +21,7 @@ import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.event.OrderCreatedEvent;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
 import com.tahelaev.tahelaev.event.RobotReleasedEvent;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
@@ -80,6 +81,7 @@ public class ParcelService {
     private final UserRepository userRepository;
     private final PricingService pricingService;
     private final MedicineCatalogue medicineCatalogue;
+    private final RoutePlanner routePlanner;
     private final ApplicationEventPublisher eventPublisher;
 
     /**
@@ -104,6 +106,9 @@ public class ParcelService {
 
         checkRobotsCanCarry(fleet, totalWeight, needsRefrigeration);
 
+        // BR7: the route, and so the transport price, is measured by the server, not taken from the client.
+        RoutePlanner.Route route = routePlanner.plan(fleet, request.getDeliveryAddress(), request.getDistanceKm());
+
         LocalDateTime createdAt = LocalDateTime.now();
         Parcel parcel = Parcel.builder()
                 .trackingCode(newTrackingCode())
@@ -114,8 +119,8 @@ public class ParcelService {
                 .needsRefrigeration(needsRefrigeration)
                 // The hospital decides where its robots collect orders, never the client.
                 .pickupAddress(fleet.effectivePickupAddress())
-                .pickupLocation(fleet.getPickupLocation() == null ? null
-                        : new Location(fleet.getPickupLocation().getLatitude(), fleet.getPickupLocation().getLongitude()))
+                .pickupLocation(route.pickup())
+                .deliveryLocation(route.destination())
                 .deliveryAddress(request.getDeliveryAddress())
                 .pickupDeadline(request.getPickupDeadline())
                 .isUrgent(request.isUrgent())
@@ -124,7 +129,7 @@ public class ParcelService {
                 .endUser(endUser)
                 .fleet(fleet)
                 .deliveryCost(pricingService.computeDeliveryCost(
-                        fleet, request.getDistanceKm(), items, needsRefrigeration))
+                        fleet, route.distanceKm(), items, needsRefrigeration))
                 .build();
         items.forEach(item -> item.setParcel(parcel));
         parcel.getItems().addAll(items);

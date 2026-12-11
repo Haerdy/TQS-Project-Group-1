@@ -79,7 +79,7 @@ class DispatchServiceUS10Test {
     private AlertService alertService;
 
     @Spy
-    private ParcelService parcelService = new ParcelService(null, null, null, null, null, null, null, event -> { });
+    private ParcelService parcelService = new ParcelService(null, null, null, null, null, null, null, null, event -> { });
 
     @Spy
     private RobotService robotService = new RobotService(

@@ -2,7 +2,6 @@ package com.tahelaev.tahelaev.dto;
 
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
-import jakarta.validation.constraints.Positive;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -20,8 +19,11 @@ public class PricePreviewRequestDto {
     @NotNull(message = "Fleet ID is required")
     private UUID fleetId;
 
-    @Positive(message = "Distance must be positive")
-    private float distanceKm;
+    /** Where the order would go; the server geocodes it and measures the route (BR7). */
+    private String deliveryAddress;
+
+    /** Only used when geocoding is switched off; otherwise the server measures the route itself. */
+    private Float distanceKm;
 
     @NotEmpty(message = "Add at least one medicine")
     private List<ItemCreateDto> items;

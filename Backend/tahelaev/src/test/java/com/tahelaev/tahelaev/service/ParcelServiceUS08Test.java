@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.service;
 
+import org.mockito.Spy;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -56,6 +58,10 @@ class ParcelServiceUS08Test {
     private RobotRepository robotRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
 
     @InjectMocks
     private ParcelService parcelService;
