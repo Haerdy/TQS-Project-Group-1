@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Alert, Card, Empty, StatusBadge, pretty, useLoad } from '../components/ui';
 
@@ -15,10 +15,36 @@ export default function Fleet({ user, readOnly = false }) {
   const [filters, setFilters] = useState({ type: '', status: '', lifecycle: '' });
   const [showForm, setShowForm] = useState(false);
   const [actionError, setActionError] = useState(null);
+  const [liveRobots, setLiveRobots] = useState(null);
+
   const { data, error, loading, reload } = useLoad(
     () => api.robots(user.fleetId, filters),
     [user.fleetId, filters.type, filters.status, filters.lifecycle]
   );
+
+  useEffect(() => {
+    setLiveRobots(data);
+  }, [data]);
+
+  useEffect(() => {
+    if (!user?.fleetId) return undefined;
+    return api.watchFleet(user.fleetId, user, (payload, eventName) => {
+      if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
+        setLiveRobots(payload.robots);
+        return;
+      }
+      const updated = payload?.robot || (payload?.id && payload?.status ? payload : null);
+      if (updated) {
+        setLiveRobots((prev) => {
+          if (!Array.isArray(prev)) return prev;
+          const exists = prev.some((r) => r.id === updated.id);
+          return exists
+            ? prev.map((r) => (r.id === updated.id ? updated : r))
+            : [...prev, updated];
+        });
+      }
+    });
+  }, [user?.fleetId, user?.role]);
 
   const act = async (fn) => {
     setActionError(null);
@@ -30,7 +56,13 @@ export default function Fleet({ user, readOnly = false }) {
     }
   };
 
-  const robots = data || [];
+  const robots = (liveRobots || []).filter((r) => {
+    if (filters.type && r.robotType !== filters.type) return false;
+    if (filters.status && r.status !== filters.status) return false;
+    if (filters.lifecycle && r.lifecycle !== filters.lifecycle) return false;
+    return true;
+  });
+
   const counts = robots.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] || 0) + 1 }), {});
 
   return (
@@ -75,7 +107,7 @@ export default function Fleet({ user, readOnly = false }) {
       >
         <Alert>{error}</Alert>
         <Alert onClose={() => setActionError(null)}>{actionError}</Alert>
-        {loading && !data ? (
+        {loading && !liveRobots ? (
           <Empty>Loading…</Empty>
         ) : !robots.length && !error ? (
           <Empty>No robots match.</Empty>

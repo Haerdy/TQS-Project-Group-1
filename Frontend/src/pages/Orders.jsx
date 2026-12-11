@@ -4,12 +4,30 @@ import { Alert, Card, Empty, StatusBadge, dateTime, euro, useLoad } from '../com
 
 const FLOW = ['CREATED', 'ASSIGNED', 'IN_TRANSIT', 'DELIVERED'];
 const CANCELLABLE = ['CREATED', 'ASSIGNED']; // BR5
+const TERMINAL_STATUSES = ['DELIVERED', 'CANCELLED', 'FAILED', 'RETURNED'];
 
 /** Order list for a patient (US08) or a hospital admin (US02 / US11). */
-export function OrderList({ load, deps, title, onOpen, showTrack = false }) {
+export function OrderList({ load, deps, title, onOpen, showTrack = false, user = null }) {
   const { data, error, loading, reload } = useLoad(load, deps);
   const [code, setCode] = useState('');
   const [trackError, setTrackError] = useState(null);
+
+  // Atualiza a lista de encomendas em tempo real via SSE da frota ou polling leve enquanto houver encomendas ativas
+  useEffect(() => {
+    const hasActive = (data || []).some((o) => !TERMINAL_STATUSES.includes(o.status));
+    if (!hasActive) return undefined;
+
+    if (user?.fleetId) {
+      return api.watchFleet(user.fleetId, user, (_payload, eventName) => {
+        if (eventName === 'dashboard-snapshot' || eventName.startsWith('robot-')) {
+          reload();
+        }
+      });
+    }
+
+    const timer = setInterval(reload, 4000);
+    return () => clearInterval(timer);
+  }, [data, user?.fleetId, user?.role]);
 
   const track = async (e) => {
     e.preventDefault();
@@ -91,17 +109,57 @@ export function OrderList({ load, deps, title, onOpen, showTrack = false }) {
   );
 }
 
-/** Order page with live status (US08) and cancellation (BR5). */
-export function OrderDetail({ initial, canCancel, onBack }) {
+/** Order page with live status (US08), robot telemetry progress, and cancellation (BR5). */
+export function OrderDetail({ initial, user = null, canCancel, onBack }) {
   const [order, setOrder] = useState(initial);
+  const [robot, setRobot] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
   // The server pushes every status change, so the page updates without reloading (US08 / SLO6).
   useEffect(() => {
     const refresh = () => api.getOrder(initial.id).then(setOrder).catch(() => {});
+    refresh();
     return api.watchOrder(initial.id, refresh);
   }, [initial.id]);
+
+  // Atualiza telemetria em tempo real (bateria, GPS, ETA) do robô atribuído
+  useEffect(() => {
+    const fleetId = order.fleetId || user?.fleetId;
+    if (!fleetId || !order.robotId) {
+      setRobot(null);
+      return undefined;
+    }
+
+    const fetchRobot = () =>
+      api.getRobot(fleetId, order.robotId).then(setRobot).catch(() => {});
+    fetchRobot();
+
+    if (TERMINAL_STATUSES.includes(order.status)) {
+      return undefined;
+    }
+
+    if (user?.fleetId) {
+      return api.watchFleet(fleetId, user, (payload, eventName) => {
+        if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
+          const match = payload.robots.find((r) => r.id === order.robotId);
+          if (match) setRobot(match);
+        } else {
+          const updated = payload?.robot || (payload?.id === order.robotId ? payload : null);
+          if (updated && updated.id === order.robotId) {
+            setRobot(updated);
+            api.getOrder(order.id).then(setOrder).catch(() => {});
+          }
+        }
+      });
+    }
+
+    const timer = setInterval(() => {
+      fetchRobot();
+      api.getOrder(order.id).then(setOrder).catch(() => {});
+    }, 2000);
+    return () => clearInterval(timer);
+  }, [order.id, order.fleetId, order.robotId, order.status, user]);
 
   const cancel = async () => {
     if (!confirm('Cancel this order?')) return;
@@ -151,6 +209,29 @@ export function OrderDetail({ initial, canCancel, onBack }) {
           </Alert>
         )}
 
+        {!offFlow && order.status !== 'DELIVERED' && (
+          <div className="notice" style={{ marginBottom: '1rem' }}>
+            <div className="row between">
+              <strong>
+                {order.status === 'CREATED' && 'Waiting for robot dispatch…'}
+                {order.status === 'ASSIGNED' && `Robot ${robot?.name || order.robotId?.slice(0, 8)} heading to pickup`}
+                {order.status === 'IN_TRANSIT' && `In transit with ${robot?.name || order.robotId?.slice(0, 8)}`}
+              </strong>
+              <span>
+                {(robot?.currentParcelEta || order.eta)
+                  ? `ETA: ${dateTime(robot?.currentParcelEta || order.eta)}`
+                  : `Distance: ${c.distanceKm ?? '—'} km`}
+              </span>
+            </div>
+            {robot && (
+              <div className="muted small" style={{ marginTop: '0.35rem' }}>
+                Status: {robot.status} · Battery: {Math.round(robot.battery ?? 0)}%
+                {robot.location && ` · GPS: ${robot.location.latitude?.toFixed(4)}, ${robot.location.longitude?.toFixed(4)}`}
+              </div>
+            )}
+          </div>
+        )}
+
         <dl className="facts">
           <div>
             <dt>Pickup</dt>
@@ -178,7 +259,11 @@ export function OrderDetail({ initial, canCancel, onBack }) {
           </div>
           <div>
             <dt>Robot</dt>
-            <dd>{order.robotId ? <code>{order.robotId.slice(0, 8)}</code> : 'Waiting for a robot'}</dd>
+            <dd>
+              {order.robotId
+                ? (robot ? `${robot.name} (${order.robotId.slice(0, 8)})` : <code>{order.robotId.slice(0, 8)}</code>)
+                : 'Waiting for a robot'}
+            </dd>
           </div>
         </dl>
       </Card>

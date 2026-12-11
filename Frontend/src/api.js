@@ -48,17 +48,16 @@ function safeJson(text) {
 }
 
 /**
- * Reads a server-sent event stream and calls onEvent with each event's JSON data, reconnecting after
- * 3 s if the connection drops. EventSource cannot send X-User-Id, so the stream is read with fetch.
- * Returns a function that stops listening.
+ * Reads a server-sent event stream and calls onEvent with each event's JSON data and event name,
+ * reconnecting after 3 s if the connection drops. Returns a function that stops listening.
  */
-function watch(path, onEvent) {
+function watch(path, onEvent, extraHeaders = {}) {
   const controller = new AbortController();
   const listen = async () => {
     while (!controller.signal.aborted) {
       try {
         const res = await fetch(`/api${path}`, {
-          headers: { Accept: 'text/event-stream' },
+          headers: { Accept: 'text/event-stream', ...extraHeaders },
           credentials: 'include',
           signal: controller.signal,
         });
@@ -71,13 +70,16 @@ function watch(path, onEvent) {
           buffer += value;
           const events = buffer.split(/\r?\n\r?\n/);
           buffer = events.pop();
-          for (const event of events) {
-            const data = event
-              .split(/\r?\n/)
-              .filter((line) => line.startsWith('data:'))
-              .map((line) => line.slice(5).trim())
-              .join('\n');
-            if (data) onEvent(safeJson(data));
+          for (const raw of events) {
+            let eventName = 'message';
+            const dataLines = [];
+            for (const line of raw.split(/\r?\n/)) {
+              if (line.startsWith('event:')) eventName = line.slice(6).trim();
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length) {
+              onEvent(safeJson(dataLines.join('\n')), eventName);
+            }
           }
         }
       } catch {
@@ -94,6 +96,7 @@ export const api = {
   login: (email, password) => request('POST', '/auth/login', { email, password }),
   me: () => request('GET', '/auth/me'),
   logout: () => request('POST', '/auth/logout'),
+
   // Orders (US06, US08)
   createOrder: (order) => request('POST', '/parcels', order),
   getOrder: (id) => request('GET', `/parcels/${id}`),
@@ -102,6 +105,13 @@ export const api = {
   ordersByFleet: (fleetId) => request('GET', `/parcels/fleet/${fleetId}`),
   cancelOrder: (id) => request('POST', `/parcels/${id}/cancel`),
   watchOrder: (id, onChange) => watch(`/parcels/${id}/events`, onChange),
+
+  // Live Fleet Stream (US02, US05, US11)
+  watchFleet: (fleetId, user, onEvent) =>
+    watch(`/fleets/${fleetId}/dashboard/stream`, onEvent, {
+      ...(user?.fleetId ? { 'X-Fleet-Id': user.fleetId } : {}),
+      ...(user?.role ? { 'X-User-Role': user.role } : {}),
+    }),
 
   // Pricing (US07, US12)
   previewPrice: (body) => request('POST', '/pricing/preview', body),
@@ -119,6 +129,7 @@ export const api = {
     ).toString();
     return request('GET', `/robots/fleet/${fleetId}${qs ? `?${qs}` : ''}`);
   },
+  getRobot: (fleetId, robotId) => request('GET', `/robots/fleet/${fleetId}/${robotId}`),
   registerRobot: (body) => request('POST', '/robots', body),
   setLifecycle: (fleetId, id, lifecycle) => request('PATCH', `/robots/fleet/${fleetId}/${id}/lifecycle`, { lifecycle }),
   deleteRobot: (fleetId, id) => request('DELETE', `/robots/fleet/${fleetId}/${id}`),

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { Alert, Card, Empty, dateTime, pretty, useLoad } from '../components/ui';
 
@@ -14,7 +14,19 @@ const ICON = {
 export default function Alerts({ user }) {
   const [openOnly, setOpenOnly] = useState(true);
   const [actionError, setActionError] = useState(null);
-  const { data, error, loading, reload } = useLoad(() => api.alerts(user.fleetId, openOnly), [user.fleetId, openOnly]);
+  const { data, error, loading, reload } = useLoad(
+    () => api.alerts(user.fleetId, openOnly),
+    [user.fleetId, openOnly]
+  );
+
+  useEffect(() => {
+    if (!user?.fleetId) return undefined;
+    return api.watchFleet(user.fleetId, user, (_payload, eventName) => {
+      if (eventName.startsWith('alert-') || eventName === 'dashboard-snapshot') {
+        reload();
+      }
+    });
+  }, [user?.fleetId, user?.role, openOnly]);
 
   const ack = async (id) => {
     setActionError(null);
