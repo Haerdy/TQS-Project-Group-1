@@ -2,6 +2,7 @@ package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
+import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.dto.LocationDto;
@@ -12,18 +13,20 @@ import com.tahelaev.tahelaev.dto.SimulationRouteRequestDto;
 import com.tahelaev.tahelaev.dto.SimulationStartRequestDto;
 import com.tahelaev.tahelaev.dto.SimulationStatusDto;
 import com.tahelaev.tahelaev.dto.SimulationTickResultDto;
-import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BadRequestException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -41,6 +44,7 @@ public class SimulationService {
     public static final double DEFAULT_DISTANCE_STEP_KM = 0.25;
     public static final float CHARGE_STEP_PER_TICK = 10.0f;
     public static final double DEFAULT_MALFUNCTION_PROBABILITY = 0.01;
+    public static final int MAX_TICKS_PER_CALL = 1000;
     private static final float LOW_BATTERY_THRESHOLD = 20.0f;
     private static final float BATTERY_DRAIN_PER_KM = 5.0f;
     private static final double DEFAULT_LAT = 40.6300;
@@ -48,9 +52,19 @@ public class SimulationService {
     private static final double KM_PER_DEGREE_LAT = 111.0;
 
     private final RobotRepository robotRepository;
+    private final ParcelRepository parcelRepository;
     private final RobotService robotService;
     private final AlertService alertService;
     private final DispatchService dispatchService;
+
+    private TransactionTemplate transactionTemplate;
+
+    @Autowired(required = false)
+    public void setTransactionManager(PlatformTransactionManager transactionManager) {
+        if (transactionManager != null) {
+            this.transactionTemplate = new TransactionTemplate(transactionManager);
+        }
+    }
 
     @Value("${tahelaev.simulation.tick-ms:2000}")
     private long tickIntervalMs = 2000L;
@@ -58,6 +72,7 @@ public class SimulationService {
     private volatile boolean running = false;
     private long seed = 42L;
     private Random random = new Random(42L);
+    private Random schedulerRandom = new Random(42L);
     private long currentTick = 0L;
     private double malfunctionProbabilityPerTick = DEFAULT_MALFUNCTION_PROBABILITY;
 
@@ -76,8 +91,10 @@ public class SimulationService {
 
         this.seed = requestedSeed;
         this.random = new Random(requestedSeed);
+        this.schedulerRandom = new Random(requestedSeed ^ 0x5DEECE66DL);
         this.currentTick = 0L;
         this.malfunctionProbabilityPerTick = probability;
+        this.activeRoutes.clear();
         this.malfunctionHistory.clear();
         this.running = true;
 
@@ -96,6 +113,7 @@ public class SimulationService {
         this.currentTick = 0L;
         this.seed = seed != null ? seed : 42L;
         this.random = new Random(this.seed);
+        this.schedulerRandom = new Random(this.seed ^ 0x5DEECE66DL);
         if (malfunctionProbability != null) {
             if (malfunctionProbability < 0.0 || malfunctionProbability > 1.0) {
                 throw new BadRequestException("Malfunction probability must be between 0.0 and 1.0");
@@ -117,70 +135,85 @@ public class SimulationService {
                 .build();
     }
 
-    @Transactional
-    public synchronized RobotDto assignRoute(UUID robotId, SimulationRouteRequestDto request) {
+    public synchronized UUID getRobotFleetId(UUID robotId) {
         Robot robot = robotRepository.findById(robotId)
                 .orElseThrow(() -> new ResourceNotFoundException("Robot not found with id: " + robotId));
+        return robot.getFleet() != null ? robot.getFleet().getId() : null;
+    }
 
-        if (robot.getLifecycle() != RobotLifecycle.ACTIVE) {
-            throw new IllegalStateException("Only active robots can be assigned a simulated route");
-        }
+    public synchronized RobotDto assignRoute(UUID robotId, SimulationRouteRequestDto request) {
+        return executeInTransaction(() -> {
+            Robot robot = robotRepository.findById(robotId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Robot not found with id: " + robotId));
 
-        LocationDto originDto = request.getOrigin();
-        LocationDto destDto = request.getDestination();
-        if (originDto == null || destDto == null
-                || originDto.getLatitude() == null || originDto.getLongitude() == null
-                || destDto.getLatitude() == null || destDto.getLongitude() == null) {
-            throw new BadRequestException("Origin and destination coordinates are required");
-        }
+            if (robot.getLifecycle() != RobotLifecycle.ACTIVE) {
+                throw new IllegalStateException("Only active robots can be assigned a simulated route");
+            }
 
-        Location origin = new Location(originDto.getLatitude(), originDto.getLongitude());
-        Location destination = new Location(destDto.getLatitude(), destDto.getLongitude());
+            LocationDto originDto = request.getOrigin();
+            LocationDto destDto = request.getDestination();
+            if (originDto == null || destDto == null
+                    || originDto.getLatitude() == null || originDto.getLongitude() == null
+                    || destDto.getLatitude() == null || destDto.getLongitude() == null) {
+                throw new BadRequestException("Origin and destination coordinates are required");
+            }
 
-        double distanceKm = request.getTotalDistanceKm() != null
-                ? request.getTotalDistanceKm()
-                : Math.max(0.1, DispatchService.distanceToPickupKm(origin, destination));
+            Location origin = new Location(originDto.getLatitude(), originDto.getLongitude());
+            Location destination = new Location(destDto.getLatitude(), destDto.getLongitude());
 
-        if (distanceKm <= 0) {
-            throw new BadRequestException("Route distance must be greater than 0");
-        }
+            double distanceKm = request.getTotalDistanceKm() != null
+                    ? request.getTotalDistanceKm()
+                    : Math.max(0.1, DispatchService.distanceToPickupKm(origin, destination));
 
-        activeRoutes.put(robotId, new RoutePlan(origin, destination, distanceKm));
-        robot.setLocation(new Location(origin.getLatitude(), origin.getLongitude()));
-        robot.setStatus(RobotStatus.EN_ROUTE);
+            if (distanceKm <= 0) {
+                throw new BadRequestException("Route distance must be greater than 0");
+            }
 
-        return robotService.toDto(robotRepository.save(robot));
+            activeRoutes.put(robotId, new RoutePlan(origin, destination, distanceKm));
+            robot.setLocation(new Location(origin.getLatitude(), origin.getLongitude()));
+            robot.setStatus(RobotStatus.EN_ROUTE);
+
+            return robotService.toDto(robotRepository.save(robot));
+        });
     }
 
     @Scheduled(fixedRateString = "${tahelaev.simulation.tick-ms:2000}")
-    @Transactional
     public void scheduledTick() {
         if (!running) {
             return;
         }
-        tick();
+        synchronized (this) {
+            if (!running) {
+                return;
+            }
+            executeInTransaction(() -> executeSingleTick(schedulerRandom));
+        }
     }
 
-    @Transactional
     public synchronized SimulationTickResultDto advanceTicks(int count) {
-        if (count < 1) {
-            throw new BadRequestException("Tick count must be at least 1");
+        if (count < 1 || count > MAX_TICKS_PER_CALL) {
+            throw new BadRequestException("Tick count must be between 1 and " + MAX_TICKS_PER_CALL);
         }
-        SimulationTickResultDto lastResult = null;
-        List<MalfunctionEventDto> aggregatedMalfunctions = new ArrayList<>();
-        for (int i = 0; i < count; i++) {
-            lastResult = tick();
-            aggregatedMalfunctions.addAll(lastResult.getNewMalfunctions());
-        }
-        return SimulationTickResultDto.builder()
-                .tickNumber(lastResult.getTickNumber())
-                .robots(lastResult.getRobots())
-                .newMalfunctions(aggregatedMalfunctions)
-                .build();
+        return executeInTransaction(() -> {
+            SimulationTickResultDto lastResult = null;
+            List<MalfunctionEventDto> aggregatedMalfunctions = new ArrayList<>();
+            for (int i = 0; i < count; i++) {
+                lastResult = executeSingleTick(random);
+                aggregatedMalfunctions.addAll(lastResult.getNewMalfunctions());
+            }
+            return SimulationTickResultDto.builder()
+                    .tickNumber(lastResult.getTickNumber())
+                    .robots(lastResult.getRobots())
+                    .newMalfunctions(aggregatedMalfunctions)
+                    .build();
+        });
     }
 
-    @Transactional
     public synchronized SimulationTickResultDto tick() {
+        return executeInTransaction(() -> executeSingleTick(random));
+    }
+
+    private SimulationTickResultDto executeSingleTick(Random rng) {
         currentTick++;
         List<MalfunctionEventDto> tickMalfunctions = new ArrayList<>();
 
@@ -192,19 +225,16 @@ public class SimulationService {
         List<RobotDto> updatedDtos = new ArrayList<>(robots.size());
 
         for (Robot robot : robots) {
-            // US05 Scenario 6: Robots that are not Active are not simulated
             if (robot.getLifecycle() != RobotLifecycle.ACTIVE) {
                 updatedDtos.add(robotService.toDto(robot));
                 continue;
             }
 
-            // Offline or Paused robots do not move
             if (robot.getStatus() == RobotStatus.OFFLINE || robot.getStatus() == RobotStatus.PAUSED) {
                 updatedDtos.add(robotService.toDto(robot));
                 continue;
             }
 
-            // US05 Scenario 3 & BR8: Charging progression and Idle -> Charging below 20%
             if (robot.getStatus() == RobotStatus.CHARGING) {
                 float currentBattery = robot.getBattery() != null ? robot.getBattery() : 0.0f;
                 float charged = Math.min(100.0f, currentBattery + CHARGE_STEP_PER_TICK);
@@ -213,27 +243,27 @@ public class SimulationService {
                     robot.setStatus(RobotStatus.IDLE);
                 }
             } else if (robot.getStatus() == RobotStatus.IDLE && getBatterySafe(robot) < LOW_BATTERY_THRESHOLD) {
-                raiseAlertSafe(robot, AlertType.LOW_BATTERY,
-                        String.format("Low battery: %s (%.0f %%)", robot.getName(), getBatterySafe(robot)),
-                        getBatterySafe(robot));
+                alertService.evaluateLowBattery(robot);
                 robot.setStatus(RobotStatus.CHARGING);
             } else {
                 ensureRouteIfAssignedParcel(robot);
 
                 if (robot.getStatus() == RobotStatus.EN_ROUTE) {
-                    if (malfunctionProbabilityPerTick > 0.0 && random.nextDouble() < malfunctionProbabilityPerTick) {
+                    if (malfunctionProbabilityPerTick > 0.0 && rng.nextDouble() < malfunctionProbabilityPerTick) {
                         MalfunctionEventDto event = applyMalfunction(robot, "Simulated malfunction");
                         tickMalfunctions.add(event);
                         updatedDtos.add(robotService.toDto(robotRepository.save(robot)));
                         continue;
                     }
-                    advanceRobotMovement(robot);
+                    MalfunctionEventDto batteryFailure = advanceRobotMovement(robot, rng);
+                    if (batteryFailure != null) {
+                        tickMalfunctions.add(batteryFailure);
+                    }
                 }
             }
 
-            // US05 Scenario 4 & BR9: Simulate refrigerated compartment temperature
             if (robot instanceof Refrigerated refrigerated && robot.getStatus() != RobotStatus.OFFLINE) {
-                simulateRefrigeratedTemperature(refrigerated);
+                simulateRefrigeratedTemperature(refrigerated, rng);
             }
 
             updatedDtos.add(robotService.toDto(robotRepository.save(robot)));
@@ -246,18 +276,18 @@ public class SimulationService {
                 .build();
     }
 
-    @Transactional
     public synchronized MalfunctionEventDto injectMalfunction(UUID robotId, String reason) {
-        Robot robot = robotRepository.findById(robotId)
-                .orElseThrow(() -> new ResourceNotFoundException("Robot not found with id: " + robotId));
+        return executeInTransaction(() -> {
+            Robot robot = robotRepository.findById(robotId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Robot not found with id: " + robotId));
 
-        String effectiveReason = (reason != null && !reason.isBlank()) ? reason.trim() : "Injected malfunction";
-        MalfunctionEventDto event = applyMalfunction(robot, effectiveReason);
-        robotRepository.save(robot);
-        return event;
+            String effectiveReason = (reason != null && !reason.isBlank()) ? reason.trim() : "Injected malfunction";
+            MalfunctionEventDto event = applyMalfunction(robot, effectiveReason);
+            robotRepository.save(robot);
+            return event;
+        });
     }
 
-    @Transactional
     public RobotDto reportSimulatedTemperature(UUID robotId, float tempC) {
         RobotTelemetryDto telemetry = RobotTelemetryDto.builder()
                 .currentTempC(tempC)
@@ -296,7 +326,7 @@ public class SimulationService {
         }
     }
 
-    private void advanceRobotMovement(Robot robot) {
+    private MalfunctionEventDto advanceRobotMovement(Robot robot, Random rng) {
         RoutePlan plan = activeRoutes.get(robot.getId());
         double stepKm;
 
@@ -318,7 +348,6 @@ public class SimulationService {
                 robot.setLocation(new Location(plan.destination.getLatitude(), plan.destination.getLongitude()));
             }
         } else {
-            // Free-roaming deterministic step when EN_ROUTE without an explicit RoutePlan
             stepKm = DEFAULT_DISTANCE_STEP_KM;
             double currentLat = robot.getLocation() != null && robot.getLocation().getLatitude() != null
                     ? robot.getLocation().getLatitude()
@@ -327,13 +356,12 @@ public class SimulationService {
                     ? robot.getLocation().getLongitude()
                     : DEFAULT_LON;
 
-            double angleRad = random.nextDouble() * 2.0 * Math.PI;
+            double angleRad = rng.nextDouble() * 2.0 * Math.PI;
             double deltaLat = (stepKm / KM_PER_DEGREE_LAT) * Math.cos(angleRad);
             double deltaLon = (stepKm / KM_PER_DEGREE_LAT) * Math.sin(angleRad);
             robot.setLocation(new Location(round6(currentLat + deltaLat), round6(currentLon + deltaLon)));
         }
 
-        // Update mileage and drain battery (BR2: 5%/km)
         float currentMileage = robot.getMileageKm() != null ? robot.getMileageKm() : 0.0f;
         robot.setMileageKm(currentMileage + (float) stepKm);
 
@@ -341,31 +369,50 @@ public class SimulationService {
         robot.setBattery(round2(drainedBattery));
 
         if (robot.getBattery() < LOW_BATTERY_THRESHOLD) {
-            raiseAlertSafe(robot, AlertType.LOW_BATTERY,
-                    String.format("Low battery: %s (%.0f %%)", robot.getName(), robot.getBattery()),
-                    robot.getBattery());
+            alertService.evaluateLowBattery(robot);
+        }
+
+        if (robot.getBattery() <= 0.0f) {
+            return applyMalfunction(robot, "Battery depleted (0%)");
         }
 
         if (plan != null && plan.arrived) {
+            completeAssignedDelivery(robot);
             robot.setStatus(robot.getBattery() < LOW_BATTERY_THRESHOLD
                     ? RobotStatus.CHARGING
                     : RobotStatus.IDLE);
         }
+        return null;
     }
 
-    private void simulateRefrigeratedTemperature(Refrigerated refrigerated) {
+    private void completeAssignedDelivery(Robot robot) {
+        Parcel parcel = robot.getCurrentParcel();
+        if (parcel != null) {
+            if (parcel.getStatus() != ParcelStatus.DELIVERED && parcel.getStatus() != ParcelStatus.CANCELLED) {
+                parcel.setStatus(ParcelStatus.DELIVERED);
+                if (parcel.getStatusHistory() != null) {
+                    parcel.getStatusHistory().add(ParcelStatusChange.builder()
+                            .parcel(parcel)
+                            .status(ParcelStatus.DELIVERED)
+                            .changedAt(LocalDateTime.now())
+                            .build());
+                }
+                parcelRepository.save(parcel);
+            }
+            robot.setCurrentParcel(null);
+        }
+    }
+
+    private void simulateRefrigeratedTemperature(Refrigerated refrigerated, Random rng) {
         float target = refrigerated.getTargetTempC() != null ? refrigerated.getTargetTempC() : 4.0f;
         float current = refrigerated.getCurrentTempC() != null ? refrigerated.getCurrentTempC() : target;
 
-        // Mean-reverting small deterministic fluctuation around targetTempC
-        float drift = (random.nextFloat() - 0.5f) * 0.6f + (target - current) * 0.25f;
+        float drift = (rng.nextFloat() - 0.5f) * 0.6f + (target - current) * 0.25f;
         float nextTemp = Math.round((current + drift) * 10.0f) / 10.0f;
         refrigerated.setCurrentTempC(nextTemp);
 
         if (!RobotService.isTemperatureInSafeRange(nextTemp)) {
-            raiseAlertSafe(refrigerated, AlertType.TEMP_OUT_OF_RANGE,
-                    String.format("Temperature out of range: %s (%.1f °C)", refrigerated.getName(), nextTemp),
-                    nextTemp);
+            alertService.evaluateTemperature(refrigerated);
         }
     }
 
@@ -387,10 +434,11 @@ public class SimulationService {
         return event;
     }
 
-    private void raiseAlertSafe(Robot robot, AlertType type, String message, float value) {
-        if (robot.getFleet() != null && robot.getFleet().getId() != null) {
-            alertService.createAlert(robot.getFleet().getId(), robot.getId(), type, message, value);
+    private <T> T executeInTransaction(java.util.function.Supplier<T> action) {
+        if (transactionTemplate != null) {
+            return transactionTemplate.execute(status -> action.get());
         }
+        return action.get();
     }
 
     private float getBatterySafe(Robot robot) {

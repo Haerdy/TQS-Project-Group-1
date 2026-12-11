@@ -38,6 +38,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,6 +47,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -96,7 +98,8 @@ class SimulationServiceTest {
                 parcelRepository,
                 liveUpdatePublisher,
                 Clock.fixed(Instant.parse("2026-11-15T10:41:00Z"), ZoneId.of("UTC")));
-        simulationService = new SimulationService(robotRepository, robotService, alertService, dispatchService);
+        simulationService = new SimulationService(
+                robotRepository, parcelRepository, robotService, alertService, dispatchService);
         fleetAlphaId = UUID.randomUUID();
         fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").build();
     }
@@ -213,10 +216,10 @@ class SimulationServiceTest {
                 .malfunctionProbabilityPerTick(0.0)
                 .build());
 
-        // Next simulation tick: switches to CHARGING and raises LOW_BATTERY alert
+        // Next simulation tick: switches to CHARGING and raises LOW_BATTERY alert via deduplicated service
         RobotDto afterTick1 = simulationService.tick().getRobots().get(0);
         assertEquals(RobotStatus.CHARGING, afterTick1.getStatus());
-        verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.LOW_BATTERY), any(), eq(19.0f));
+        verify(alertService).evaluateLowBattery(r2);
 
         // Charge until battery reaches 100% (from 19% at +10%/tick -> 9 ticks)
         RobotDto afterCharging = simulationService.advanceTicks(9).getRobots().get(0);
@@ -340,7 +343,8 @@ class SimulationServiceTest {
         List<Robot> run2Fleet = createDeterministicFleet(id1, id2);
 
         // Run 1
-        SimulationService sim1 = new SimulationService(robotRepository, robotService, alertService, dispatchService);
+        SimulationService sim1 = new SimulationService(
+                robotRepository, parcelRepository, robotService, alertService, dispatchService);
         when(robotRepository.findAll()).thenReturn(run1Fleet);
         when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -353,7 +357,8 @@ class SimulationServiceTest {
         sim1.stop();
 
         // Run 2 with identical seed and identical initial fleet
-        SimulationService sim2 = new SimulationService(robotRepository, robotService, alertService, dispatchService);
+        SimulationService sim2 = new SimulationService(
+                robotRepository, parcelRepository, robotService, alertService, dispatchService);
         when(robotRepository.findAll()).thenReturn(run2Fleet);
 
         sim2.start(SimulationStartRequestDto.builder()
@@ -409,6 +414,7 @@ class SimulationServiceTest {
         Parcel parcel = Parcel.builder()
                 .id(1L)
                 .status(ParcelStatus.ASSIGNED)
+                .statusHistory(new ArrayList<>())
                 .deliveryCost(DeliveryCost.builder().distanceKm(0.5f).build())
                 .build();
         Robot robot = Standard.builder()
@@ -433,11 +439,14 @@ class SimulationServiceTest {
         assertTrue(afterTick1.getLocation().getLatitude() > 40.6400);
         assertEquals(-8.6600, afterTick1.getLocation().getLongitude(), 1e-6);
 
-        // 0.5 km at 0.25 km/tick arrives on tick 2
+        // 0.5 km at 0.25 km/tick arrives on tick 2 and completes the parcel
         RobotDto afterTick2 = simulationService.tick().getRobots().get(0);
         assertEquals(RobotStatus.IDLE, afterTick2.getStatus());
         assertEquals(0.5f, afterTick2.getMileageKm(), 0.01f);
         assertEquals(0, simulationService.getStatus().getActiveRoutes());
+        assertEquals(ParcelStatus.DELIVERED, parcel.getStatus());
+        assertNull(robot.getCurrentParcel());
+        verify(parcelRepository).save(parcel);
     }
 
     @Test
@@ -474,6 +483,8 @@ class SimulationServiceTest {
         RobotDto afterArrival = simulationService.advanceTicks(7).getRobots().get(0);
         assertEquals(RobotStatus.IDLE, afterArrival.getStatus());
         assertEquals(2.0f, afterArrival.getMileageKm(), 0.01f);
+        assertEquals(ParcelStatus.DELIVERED, parcel.getStatus());
+        assertNull(robot.getCurrentParcel());
     }
 
     @Test
@@ -656,7 +667,33 @@ class SimulationServiceTest {
         RobotDto afterTick = simulationService.tick().getRobots().get(0);
         assertEquals(19.25f, afterTick.getBattery(), 0.01f);
         assertEquals(RobotStatus.CHARGING, afterTick.getStatus());
-        verify(alertService).createAlert(eq(fleetAlphaId), eq(robotId), eq(AlertType.LOW_BATTERY), any(), eq(19.25f));
+        verify(alertService).evaluateLowBattery(robot);
+    }
+
+    @Test
+    void advanceRobotMovement_batteryReachesZero_stopsRobotAndTakesOffline() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-ZERO").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(1.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6300, -8.6500))
+                .build();
+
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        SimulationTickResultDto result = simulationService.tick();
+        assertEquals(0.0f, robot.getBattery(), 0.01f);
+        assertEquals(RobotStatus.OFFLINE, robot.getStatus());
+        assertEquals(1, result.getNewMalfunctions().size());
+        assertEquals("Battery depleted (0%)", result.getNewMalfunctions().get(0).getReason());
+        verify(dispatchService).handleRobotMalfunction(robotId, "Battery depleted (0%)");
     }
 
     @Test
@@ -697,9 +734,9 @@ class SimulationServiceTest {
         assertTrue(tooHot.getCurrentTempC() > 8.0f);
         assertTrue(tooCold.getCurrentTempC() < 2.0f);
         assertTrue(RobotService.isTemperatureInSafeRange(defaultTemp.getCurrentTempC()));
-        verify(alertService).createAlert(eq(fleetAlphaId), eq(hotId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), eq(tooHot.getCurrentTempC()));
-        verify(alertService).createAlert(eq(fleetAlphaId), eq(coldId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), eq(tooCold.getCurrentTempC()));
-        verify(alertService, never()).createAlert(eq(fleetAlphaId), eq(defaultTempId), eq(AlertType.TEMP_OUT_OF_RANGE), any(), anyFloat());
+        verify(alertService).evaluateTemperature(tooHot);
+        verify(alertService).evaluateTemperature(tooCold);
+        verify(alertService, never()).evaluateTemperature(defaultTemp);
     }
 
     @ParameterizedTest
@@ -722,8 +759,8 @@ class SimulationServiceTest {
     }
 
     @ParameterizedTest
-    @ValueSource(ints = {0, -1})
-    void advanceTicks_nonPositiveCount_throwsBadRequestException(int invalidCount) {
+    @ValueSource(ints = {0, -1, 1001})
+    void advanceTicks_outOfBoundsCount_throwsBadRequestException(int invalidCount) {
         assertThrows(BadRequestException.class, () -> simulationService.advanceTicks(invalidCount));
     }
 
@@ -836,6 +873,7 @@ class SimulationServiceTest {
         assertNotNull(freeRoamNullFields.getLocation());
         assertEquals(0.25f, freeRoamNullFields.getMileageKm(), 0.01f);
         assertEquals(0.0f, freeRoamNullFields.getBattery(), 0.01f);
+        assertEquals(RobotStatus.OFFLINE, freeRoamNullFields.getStatus());
         assertEquals(10.0f, chargingNullBattery.getBattery(), 0.01f);
         verify(alertService, never()).createAlert(any(), eq(freeRoamId), any(), any(), anyFloat());
     }
