@@ -25,4 +25,19 @@ export default function App() {
   return <div className="shell"><aside className="sidebar"><div className="brand">✦ TäheLaev</div><nav>{nav.map((n) => <button key={n.id} className={`nav-item ${page === n.id && !order ? 'active' : ''}`} onClick={() => { setPage(n.id); setOrder(null); setFlash(null); }}>{n.label}</button>)}</nav><div className="me"><div className="avatar">{user.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</div><div className="grow"><div className="me-name">{user.name}</div><div className="muted small">{user.fleetId ? fleetName(user.fleetId) : ROLE_LABEL[user.role]}</div></div><button className="btn btn-ghost btn-sm" onClick={logout}>Log out</button></div></aside><main className="main"><header className="topbar"><h1>{order ? 'Order details' : nav.find((n) => n.id === page)?.label}</h1><span className="role-pill">{ROLE_LABEL[user.role]}</span></header>{flash && <div className="notice notice-success">{flash}</div>}{content}</main></div>;
 }
 
-function Login({ onLogin }) { const [email, setEmail] = useState(''); const [password, setPassword] = useState(''); const [error, setError] = useState(null); const submit = async (event) => { event.preventDefault(); setError(null); try { await onLogin(email, password); } catch (e) { setError(e.message); } }; return <div className="login"><div className="login-card"><div className="brand big">✦ TäheLaev</div><p className="muted">Autonomous medicine delivery for hospitals. Sign in with your account.</p><form onSubmit={submit}><label>Email<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><label>Password<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>{error && <div className="notice notice-error">{error}</div>}<button className="btn" type="submit">Sign in</button></form></div></div>; }
+function Login({ onLogin }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(null);
+  const [submitting, setSubmitting] = useState(false);
+  const submit = async (event) => {
+    event.preventDefault();
+    setError(null);
+    setSubmitting(true);
+    try { await onLogin(email, password); }
+    catch (e) { setError(e.message); }
+    finally { setSubmitting(false); }
+  };
+
+  return <div className="login"><div className="login-card"><div className="brand big">✦ TäheLaev</div><p className="muted">Autonomous medicine delivery for hospitals. Sign in with your account.</p><form className="login-form" onSubmit={submit}><label className="field"><span>Email</span><input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required /></label><label className="field"><span>Password</span><input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>{error && <div className="notice notice-error" role="alert">{error}</div>}<button className="btn btn-primary btn-block login-submit" type="submit" disabled={submitting}>{submitting ? 'Signing in…' : 'Sign in'}</button></form></div></div>;
+}
