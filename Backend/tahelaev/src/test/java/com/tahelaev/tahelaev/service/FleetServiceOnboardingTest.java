@@ -43,13 +43,15 @@ class FleetServiceOnboardingTest {
         when(fleets.save(any(Fleet.class))).thenAnswer(call -> call.getArgument(0));
 
         var result = service.createFleet(FleetCreateRequestDto.builder().fleetName(" Hospital Alfa ")
-                .systemAdminName("Alfa Admin").systemAdminEmail("ADMIN@ALFA.TEST")
+                .pickupAddress(" Farmácia Alfa ").systemAdminName("Alfa Admin").systemAdminEmail("ADMIN@ALFA.TEST")
                 .systemAdminPassword("secret").build());
 
         ArgumentCaptor<Fleet> saved = ArgumentCaptor.forClass(Fleet.class);
         verify(fleets).save(saved.capture());
         assertEquals("Hospital Alfa", result.getFleetName());
         assertEquals("admin@alfa.test", result.getSystemAdminEmail());
+        assertEquals("Farmácia Alfa", saved.getValue().getPickupAddress());
+        assertEquals("Farmácia Alfa", result.getPickupAddress());
         assertTrue(new BCryptPasswordEncoder().matches("secret", saved.getValue().getSystemAdmin().getPassword()));
         assertTrue(saved.getValue().getRobots().isEmpty());
         assertTrue(saved.getValue().getParcels().isEmpty());
@@ -58,7 +60,7 @@ class FleetServiceOnboardingTest {
     @Test
     void rejectsHospitalNameIgnoringCaseBeforeCreatingAnyRecords() {
         when(fleets.existsByFleetNameIgnoreCase("hospital alfa")).thenReturn(true);
-        FleetCreateRequestDto request = FleetCreateRequestDto.builder().fleetName("hospital alfa")
+        FleetCreateRequestDto request = FleetCreateRequestDto.builder().fleetName("hospital alfa").pickupAddress("Farmácia Alfa")
                 .systemAdminName("Admin").systemAdminEmail("admin@alfa.test").systemAdminPassword("secret").build();
         ConflictException error = assertThrows(ConflictException.class, () -> service.createFleet(request));
         assertEquals("A hospital with this name already exists", error.getMessage());

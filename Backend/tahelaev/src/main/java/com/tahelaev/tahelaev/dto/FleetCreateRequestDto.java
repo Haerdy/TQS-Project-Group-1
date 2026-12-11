@@ -18,6 +18,9 @@ public class FleetCreateRequestDto {
     @NotBlank(message = "Fleet name is required")
     private String fleetName;
 
+    @NotBlank(message = "Pickup address is required")
+    private String pickupAddress;
+
     @NotBlank(message = "System admin name is required")
     private String systemAdminName;
 

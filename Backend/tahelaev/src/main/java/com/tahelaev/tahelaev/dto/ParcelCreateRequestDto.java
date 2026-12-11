@@ -26,9 +26,6 @@ public class ParcelCreateRequestDto {
     @NotNull(message = "Fleet ID is required")
     private UUID fleetId;
 
-    @NotBlank(message = "Pickup address is required")
-    private String pickupAddress;
-
     @NotBlank(message = "Destination is required")
     private String deliveryAddress;
 

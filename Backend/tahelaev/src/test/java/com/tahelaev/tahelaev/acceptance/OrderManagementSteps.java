@@ -115,11 +115,28 @@ public class OrderManagementSteps {
         addToCart(name, quantity);
     }
 
-    @And("I set pickup {string}, destination {string} and priority {string}")
-    public void iSetPickupDestinationAndPriority(String pickupAddress, String deliveryAddress, String priority) {
-        pickup = pickupAddress;
+    @And("{string} collects its orders at {string}")
+    public void collectsItsOrdersAt(String hospital, String pickupAddress) {
+        fleet.setPickupAddress(pickupAddress);
+        fleet = fleetRepository.save(fleet);
+    }
+
+    @And("I set destination {string} and priority {string}")
+    public void iSetDestinationAndPriority(String deliveryAddress, String priority) {
         destination = deliveryAddress;
         urgent = "Urgent".equals(priority);
+    }
+
+    /** A tampered client still sends a pickupAddress; the server must ignore it. */
+    @And("my request asks for pickup at {string}")
+    public void myRequestAsksForPickupAt(String pickupAddress) {
+        pickup = pickupAddress;
+    }
+
+    @Then("the order is picked up at {string}")
+    public void theOrderIsPickedUpAt(String pickupAddress) throws Exception {
+        response.andExpect(status().isCreated())
+                .andExpect(jsonPath("$.pickupAddress").value(pickupAddress));
     }
 
     @And("I confirm the order")

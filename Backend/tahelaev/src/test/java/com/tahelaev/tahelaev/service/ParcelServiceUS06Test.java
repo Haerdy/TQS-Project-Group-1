@@ -75,7 +75,7 @@ class ParcelServiceUS06Test {
 
     @BeforeEach
     void setUp() {
-        fleet = Fleet.builder().id(UUID.randomUUID()).fleetName("Hospital Alfa").build();
+        fleet = Fleet.builder().id(UUID.randomUUID()).fleetName("Hospital Alfa").pickupAddress("Main Pharmacy").build();
         endUser = EndUser.builder().id(UUID.randomUUID()).name("Ana").fleet(fleet).build();
         lenient().when(endUserRepository.findById(endUser.getId())).thenReturn(Optional.of(endUser));
         lenient().when(fleetRepository.findById(fleet.getId())).thenReturn(Optional.of(fleet));
@@ -100,6 +100,27 @@ class ParcelServiceUS06Test {
         assertThat(order.getDeliveryCost().getTotalAmount()).isEqualTo(49.15f);
         assertThat(order.getTrackingCode()).isNotBlank();
         assertThat(order.getPickupCode()).hasSize(6);
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_isPickedUpAtTheHospitalsPickupPoint() {
+        activeRobots(standard(10f));
+
+        ParcelDto order = parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+
+        assertThat(order.getPickupAddress()).isEqualTo("Main Pharmacy");
+    }
+
+    @Test
+    @Requirement("TG-13")
+    void createParcel_forHospitalWithoutPickupPoint_fallsBackToHospitalName() {
+        fleet.setPickupAddress(null);
+        activeRobots(standard(10f));
+
+        ParcelDto order = parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+
+        assertThat(order.getPickupAddress()).isEqualTo("Hospital Alfa");
     }
 
     @Test
@@ -183,7 +204,6 @@ class ParcelServiceUS06Test {
         return ParcelCreateRequestDto.builder()
                 .endUserId(endUser.getId())
                 .fleetId(fleet.getId())
-                .pickupAddress("Main Pharmacy")
                 .deliveryAddress("Rua das Flores 10, Aveiro")
                 .distanceKm(2f)
                 .items(List.of(items))

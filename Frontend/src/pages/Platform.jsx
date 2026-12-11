@@ -6,7 +6,7 @@ import { Alert, Card, Empty, euro, useLoad } from '../components/ui';
 /** US01: onboard hospitals (tenants) with their first System Admin. */
 export function Hospitals({ user, onSupport }) {
   const { data, error, reload } = useLoad(() => api.fleets(), []);
-  const [form, setForm] = useState({ fleetName: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
+  const [form, setForm] = useState({ fleetName: '', pickupAddress: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
   const [formError, setFormError] = useState(null);
   const [ok, setOk] = useState(null);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -18,7 +18,7 @@ export function Hospitals({ user, onSupport }) {
     try {
       const fleet = await api.createFleet({ ...form, platformManagerId: user.id });
       setOk(`"${fleet.fleetName}" created.`);
-      setForm({ fleetName: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
+      setForm({ fleetName: '', pickupAddress: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
       reload();
     } catch (err) {
       setFormError(err.message);
@@ -43,6 +43,7 @@ export function Hospitals({ user, onSupport }) {
                   <div className="muted small">
                     {f.noOfRobots != null ? `${f.noOfActiveRobots}/${f.noOfRobots} robots active` : f.id}
                     {f.systemAdminEmail && ` · ${f.systemAdminEmail}`}
+                    {f.pickupAddress && ` · Pickup: ${f.pickupAddress}`}
                   </div>
                 </div>
                 <span className="badge badge-delivered">Active</span>
@@ -55,6 +56,7 @@ export function Hospitals({ user, onSupport }) {
       <Card title="Onboard a hospital">
         <form className="stack-sm" onSubmit={submit}>
           <label className="field"><span>Hospital name</span><input className="input" value={form.fleetName} onChange={set('fleetName')} required /></label>
+          <label className="field"><span>Pickup point (pharmacy)</span><input className="input" value={form.pickupAddress} onChange={set('pickupAddress')} required /></label>
           <label className="field"><span>System Admin name</span><input className="input" value={form.systemAdminName} onChange={set('systemAdminName')} required /></label>
           <label className="field"><span>System Admin email</span><input className="input" type="email" value={form.systemAdminEmail} onChange={set('systemAdminEmail')} required /></label>
           <label className="field"><span>Initial password</span><input className="input" type="password" value={form.systemAdminPassword} onChange={set('systemAdminPassword')} required /></label>

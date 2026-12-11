@@ -107,7 +107,8 @@ public class ParcelService {
                 .size(request.getSize() == null ? Size.M : request.getSize())
                 .weight(totalWeight)
                 .needsRefrigeration(needsRefrigeration)
-                .pickupAddress(request.getPickupAddress())
+                // The hospital decides where its robots collect orders, never the client.
+                .pickupAddress(fleet.effectivePickupAddress())
                 .deliveryAddress(request.getDeliveryAddress())
                 .pickupDeadline(request.getPickupDeadline())
                 .isUrgent(request.isUrgent())

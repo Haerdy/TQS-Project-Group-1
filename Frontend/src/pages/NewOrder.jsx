@@ -7,7 +7,8 @@ import { Alert, Card, euro } from '../components/ui';
 export default function NewOrder({ user, onCreated }) {
   const fleet = FLEETS.find((f) => f.id === user.fleetId);
   const [cart, setCart] = useState({}); // name -> quantity
-  const [pickup, setPickup] = useState(fleet?.pickup ?? '');
+  // The hospital sets where its robots collect orders; the server ignores any pickup sent by the client.
+  const pickup = user.pickupAddress ?? fleet?.pickup ?? fleet?.fleetName ?? '';
   const [destination, setDestination] = useState(user.address ?? '');
   const [distanceKm, setDistanceKm] = useState(2);
   const [urgent, setUrgent] = useState(false);
@@ -70,7 +71,6 @@ export default function NewOrder({ user, onCreated }) {
       const order = await api.createOrder({
         endUserId: user.id,
         fleetId: user.fleetId,
-        pickupAddress: pickup,
         deliveryAddress: destination,
         distanceKm: Number(distanceKm),
         isUrgent: urgent,
@@ -128,10 +128,11 @@ export default function NewOrder({ user, onCreated }) {
 
       <form onSubmit={submit} className="stack">
         <Card title="Delivery">
-          <label className="field">
+          <div className="field">
             <span>Pickup</span>
-            <input className="input" value={pickup} onChange={(e) => setPickup(e.target.value)} required />
-          </label>
+            <div className="input" aria-readonly="true" data-testid="pickup-point">{pickup}</div>
+            <span className="muted small">Collected at your hospital's pharmacy.</span>
+          </div>
           <label className="field">
             <span>Destination</span>
             <input className="input" value={destination} onChange={(e) => setDestination(e.target.value)} />
