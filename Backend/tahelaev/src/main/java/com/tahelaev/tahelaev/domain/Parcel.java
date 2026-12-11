@@ -2,6 +2,8 @@ package com.tahelaev.tahelaev.domain;
 
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.Size;
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.AttributeOverrides;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Embedded;
@@ -15,12 +17,14 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
+import jakarta.persistence.OrderBy;
 import jakarta.persistence.Table;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import org.hibernate.annotations.BatchSize;
 
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -75,12 +79,25 @@ public class Parcel {
     @Column(name = "pickup_deadline")
     private LocalDateTime pickupDeadline;
 
+    @Column(name = "eta")
+    private LocalDateTime eta;
+
     @Column(name = "pickup_address", nullable = false)
     private String pickupAddress;
+
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "latitude", column = @Column(name = "pickup_latitude")),
+            @AttributeOverride(name = "longitude", column = @Column(name = "pickup_longitude"))
+    })
+    private Location pickupLocation;
 
     @Column(name = "is_urgent", nullable = false)
     @Builder.Default
     private boolean isUrgent = false;
+
+    @Column(name = "failure_reason")
+    private String failureReason;
 
     @Embedded
     private DeliveryCost deliveryCost;
@@ -89,7 +106,7 @@ public class Parcel {
     @JoinColumn(name = "end_user_id")
     private EndUser endUser;
 
-    @OneToOne
+    @ManyToOne
     @JoinColumn(name = "robot_id")
     private Robot robot;
 
@@ -100,4 +117,11 @@ public class Parcel {
     @OneToMany(mappedBy = "parcel", cascade = CascadeType.ALL, orphanRemoval = true)
     @Builder.Default
     private List<Item> items = new ArrayList<>();
+
+    /** Status history, oldest first; batch-loaded so order lists avoid N+1 selects (SLO2). */
+    @OneToMany(mappedBy = "parcel", cascade = CascadeType.ALL, orphanRemoval = true)
+    @OrderBy("changedAt ASC, id ASC")
+    @BatchSize(size = 50)
+    @Builder.Default
+    private List<ParcelStatusChange> statusHistory = new ArrayList<>();
 }

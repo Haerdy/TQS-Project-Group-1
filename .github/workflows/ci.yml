@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 
 permissions:
@@ -19,24 +19,76 @@ jobs:
     name: Build and test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: tahelaev_db
+          POSTGRES_USER: tahelaev_user
+          POSTGRES_PASSWORD: tahelaev_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tahelaev_user -d tahelaev_db"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
     defaults:
       run:
         working-directory: Backend/tahelaev
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # full history so Sonar can blame lines and detect new code
 
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
           cache: maven
+          cache-dependency-path: Backend/tahelaev/pom.xml
 
       - name: Build, test and check coverage (JaCoCo >= 80%)
         run: |
           chmod +x mvnw
           ./mvnw -B clean verify
 
+      - name: Cache SonarCloud packages
+        if: env.SONAR_TOKEN != ''
+        uses: actions/cache@v4
+        with:
+          path: ~/.sonar/cache
+          key: ${{ runner.os }}-sonar
+          restore-keys: ${{ runner.os }}-sonar
+
+      # Runs on pushes to dev/main and on PRs targeting them. Fails the job if the Quality Gate fails.
+      # Skipped when SONAR_TOKEN is not available (e.g. PRs from forks).
+      - name: SonarCloud analysis
+        if: >-
+          env.SONAR_TOKEN != '' && (
+            (github.event_name == 'push' && (github.ref == 'refs/heads/dev' || github.ref == 'refs/heads/main')) ||
+            (github.event_name == 'pull_request' && (github.base_ref == 'dev' || github.base_ref == 'main'))
+          )
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: ./mvnw -B org.sonarsource.scanner.maven:sonar-maven-plugin:sonar -Dsonar.qualitygate.wait=true
+
+      - name: Import test results to Xray
+        if: always()
+        uses: mikepenz/xray-action@v3.3.1
+        with:
+          username: ${{ secrets.XRAY_CLIENT_ID }}
+          password: ${{ secrets.XRAY_CLIENT_SECRET }}
+          projectKey: "TG"
+          testFormat: "junit"
+          testPaths: "Backend/tahelaev/target/TEST-junit-jupiter.xml"
+          testExecKey: "TG-226"
+          xrayCloud: true
       - name: Upload test and coverage reports
         if: always()
         uses: actions/upload-artifact@v4
@@ -46,3 +98,20 @@ jobs:
             Backend/tahelaev/target/surefire-reports/
             Backend/tahelaev/target/site/jacoco/
           if-no-files-found: ignore
+
+  deploy:
+    name: Deploy backend
+    needs: build
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' ||
+       github.ref == 'refs/heads/dev')
+    runs-on: self-hosted
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out deployment revision
+        uses: actions/checkout@v4
+
+      - name: Deploy with Docker Compose
+        run: docker compose -p tahelaev up --build --detach frontend backend postgres

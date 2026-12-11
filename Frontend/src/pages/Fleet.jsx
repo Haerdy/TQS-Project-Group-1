@@ -1,0 +1,198 @@
+import { useState } from 'react';
+import { api } from '../api';
+import { Alert, Card, Empty, StatusBadge, pretty, useLoad } from '../components/ui';
+
+// BR6: allowed lifecycle transitions (US04). The UI only offers valid next states.
+const NEXT = {
+  REGISTERED: ['ACTIVE', 'RETIRED'],
+  ACTIVE: ['OUT_OF_SERVICE', 'RETIRED'],
+  OUT_OF_SERVICE: ['ACTIVE', 'RETIRED'],
+  RETIRED: [],
+};
+
+/** US03 (fleet CRUD), US04 (lifecycle) and US11 (pause / resume). */
+export default function Fleet({ user, readOnly = false }) {
+  const [filters, setFilters] = useState({ type: '', status: '', lifecycle: '' });
+  const [showForm, setShowForm] = useState(false);
+  const [actionError, setActionError] = useState(null);
+  const { data, error, loading, reload } = useLoad(
+    () => api.robots(user.fleetId, filters),
+    [user.fleetId, filters.type, filters.status, filters.lifecycle]
+  );
+
+  const act = async (fn) => {
+    setActionError(null);
+    try {
+      await fn();
+      reload();
+    } catch (err) {
+      setActionError(err.message);
+    }
+  };
+
+  const robots = data || [];
+  const counts = robots.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] || 0) + 1 }), {});
+
+  return (
+    <div className="stack">
+      <div className="stats">
+        {['IDLE', 'EN_ROUTE', 'CHARGING', 'PAUSED', 'OFFLINE'].map((s) => (
+          <div key={s} className="stat">
+            <span className="stat-n">{counts[s] || 0}</span>
+            <StatusBadge status={s} />
+          </div>
+        ))}
+      </div>
+
+      {!readOnly && showForm && <RobotForm fleetId={user.fleetId} onDone={() => { setShowForm(false); reload(); }} />}
+
+      <Card
+        title="Robots"
+        actions={
+          <>
+            <select className="input" value={filters.type} onChange={(e) => setFilters({ ...filters, type: e.target.value })}>
+              <option value="">All types</option>
+              <option value="STANDARD">Standard</option>
+              <option value="REFRIGERATED">Refrigerated</option>
+            </select>
+            <select className="input" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+              <option value="">All statuses</option>
+              {['IDLE', 'EN_ROUTE', 'PAUSED', 'CHARGING', 'OFFLINE'].map((s) => (
+                <option key={s} value={s}>{pretty(s)}</option>
+              ))}
+            </select>
+            <select className="input" value={filters.lifecycle} onChange={(e) => setFilters({ ...filters, lifecycle: e.target.value })}>
+              <option value="">Any lifecycle</option>
+              {Object.keys(NEXT).map((s) => (
+                <option key={s} value={s}>{pretty(s)}</option>
+              ))}
+            </select>
+            {!readOnly && <button className="btn btn-primary" onClick={() => setShowForm((v) => !v)}>
+              {showForm ? 'Close' : '+ Register robot'}
+            </button>}
+          </>
+        }
+      >
+        <Alert>{error}</Alert>
+        <Alert onClose={() => setActionError(null)}>{actionError}</Alert>
+        {loading && !data ? (
+          <Empty>Loading…</Empty>
+        ) : !robots.length && !error ? (
+          <Empty>No robots match.</Empty>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>Type</th>
+                  <th>Status</th>
+                  <th>Battery</th>
+                  <th>Payload</th>
+                  <th>Lifecycle</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {robots.map((r) => (
+                  <tr key={r.id}>
+                    <td>
+                      <strong>{r.name}</strong>
+                      {r.currentTempC != null && <div className="muted small">❄ {r.currentTempC} °C</div>}
+                    </td>
+                    <td>{pretty(r.robotType)}</td>
+                    <td><StatusBadge status={r.status} /></td>
+                    <td><Battery value={r.battery} /></td>
+                    <td>{r.maxWeight} kg</td>
+                    <td>
+                      <select
+                        className="input input-sm"
+                        value={r.lifecycle}
+                        disabled={readOnly || !NEXT[r.lifecycle]?.length}
+                        onChange={(e) => act(() => api.setLifecycle(user.fleetId, r.id, e.target.value))}
+                      >
+                        <option value={r.lifecycle}>{pretty(r.lifecycle)}</option>
+                        {(NEXT[r.lifecycle] || []).map((s) => (
+                          <option key={s} value={s}>→ {pretty(s)}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="actions">
+                      {!readOnly && r.status === 'PAUSED' ? (
+                        <button className="btn btn-sm" onClick={() => act(() => api.resumeRobot(user.fleetId, r.id))}>Resume</button>
+                      ) : !readOnly && r.status === 'EN_ROUTE' ? (
+                        <button className="btn btn-sm" onClick={() => act(() => api.pauseRobot(user.fleetId, r.id))}>Pause</button>
+                      ) : null}
+                      {!readOnly && r.lifecycle === 'REGISTERED' && (
+                        <button
+                          className="btn btn-sm btn-danger"
+                          onClick={() => confirm(`Delete ${r.name}?`) && act(() => api.deleteRobot(user.fleetId, r.id))}
+                        >
+                          Delete
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+function Battery({ value }) {
+  const v = Math.round(value ?? 0);
+  const level = v < 20 ? 'low' : v < 50 ? 'mid' : 'ok';
+  return (
+    <div className="battery" title={`${v}%`}>
+      <div className="battery-track">
+        <div className={`battery-fill ${level}`} style={{ width: `${v}%` }} />
+      </div>
+      <span>{v}%</span>
+    </div>
+  );
+}
+
+function RobotForm({ fleetId, onDone }) {
+  const [form, setForm] = useState({ name: '', robotType: 'STANDARD', maxWeight: 10 });
+  const [error, setError] = useState(null);
+  const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+
+  const submit = async (e) => {
+    e.preventDefault();
+    setError(null);
+    try {
+      await api.registerRobot({ ...form, fleetId, maxWeight: Number(form.maxWeight) });
+      onDone();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  return (
+    <Card title="Register a robot">
+      <form className="row wrap" onSubmit={submit}>
+        <label className="field">
+          <span>Name</span>
+          <input className="input" value={form.name} onChange={set('name')} placeholder="R-01" required />
+        </label>
+        <label className="field">
+          <span>Type</span>
+          <select className="input" value={form.robotType} onChange={set('robotType')}>
+            <option value="STANDARD">Standard</option>
+            <option value="REFRIGERATED">Refrigerated</option>
+          </select>
+        </label>
+        <label className="field">
+          <span>Payload capacity (kg)</span>
+          <input className="input" type="number" step="0.1" value={form.maxWeight} onChange={set('maxWeight')} />
+        </label>
+        <button className="btn btn-primary align-end">Register</button>
+      </form>
+      <Alert onClose={() => setError(null)}>{error}</Alert>
+    </Card>
+  );
+}
