@@ -20,6 +20,7 @@ import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.PlatformManagerRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -118,6 +119,32 @@ public class TrackAndCancelSteps {
                             .content("{\"status\": \"%s\"}".formatted(parcelStatus(step))))
                     .andExpect(status().isOk());
         }
+    }
+
+    @When("my order goes through {string} and {string}")
+    public void myOrderGoesThroughTwoSteps(String first, String second) throws Exception {
+        for (String step : List.of(first, second)) {
+            mockMvc.perform(patch("/api/parcels/{id}/status", myOrder.getId())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\": \"%s\"}".formatted(parcelStatus(step))))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Then("the robot that carried it is free for the next order")
+    public void theRobotThatCarriedItIsFree() {
+        Robot freed = robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(freed.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(freed.getCurrentParcel()).isNull();
+        assertThat(freed.getCurWeight()).isZero();
+    }
+
+    @And("my order still shows the robot that delivered it")
+    public void myOrderStillShowsTheRobot() throws Exception {
+        mockMvc.perform(get("/api/parcels/{id}", myOrder.getId()).header(USER_HEADER, me.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELIVERED"))
+                .andExpect(jsonPath("$.robotId").value(robot.getId().toString()));
     }
 
     @Then("my order page shows {string}, {string}, {string} and {string}, each with a timestamp")

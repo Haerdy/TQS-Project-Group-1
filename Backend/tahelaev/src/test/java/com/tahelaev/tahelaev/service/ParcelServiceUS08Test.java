@@ -250,6 +250,98 @@ class ParcelServiceUS08Test {
     }
 
     @ParameterizedTest(name = "{0} -> {1}")
+    @CsvSource({"IN_TRANSIT, DELIVERED", "FAILED, RETURNED"})
+    @Requirement("TG-15")
+    void updateStatus_whenTheTripIsOver_freesTheRobotButKeepsItOnTheOrder(ParcelStatus from, ParcelStatus to) {
+        Robot robot = carrying(80f);
+        parcel.setStatus(from);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(to));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(robot.getCurrentParcel()).isNull();
+        assertThat(robot.getCurWeight()).isZero();
+        assertThat(parcel.getRobot()).isSameAs(robot);
+        verify(robotRepository).save(robot);
+        verify(eventPublisher).publishEvent(new RobotReleasedEvent(fleet.getId()));
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_deliveredWithLowBattery_sendsTheRobotToCharge() {
+        Robot robot = carrying(15f);
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.DELIVERED));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.CHARGING);
+        assertThat(robot.getCurrentParcel()).isNull();
+        verify(eventPublisher, never()).publishEvent(any(RobotReleasedEvent.class));
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_deliveredWhileTheRobotAlreadyCarriesAnotherOrder_leavesTheRobotAlone() {
+        Robot robot = carrying(80f);
+        Parcel next = Parcel.builder().id(8L).build();
+        robot.setCurrentParcel(next);
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.DELIVERED));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
+        assertThat(robot.getCurrentParcel()).isSameAs(next);
+        verify(robotRepository, never()).save(robot);
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_backToTheQueue_releasesTheReservedRobot() {
+        Robot robot = carrying(80f);
+        parcel.setStatus(ParcelStatus.ASSIGNED);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.CREATED));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(parcel.getRobot()).isNull();
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_toInTransit_keepsTheRobotBusy() {
+        Robot robot = carrying(80f);
+        parcel.setStatus(ParcelStatus.ASSIGNED);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.IN_TRANSIT));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
+        assertThat(robot.getCurrentParcel()).isSameAs(parcel);
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_deliveredWithoutARobot_isStillAccepted() {
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        assertThat(parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.DELIVERED)).getStatus())
+                .isEqualTo(ParcelStatus.DELIVERED);
+        verify(robotRepository, never()).save(any());
+    }
+
+    private Robot carrying(float battery) {
+        Robot robot = Standard.builder().id(UUID.randomUUID()).name("R-01").maxWeight(10f).battery(battery)
+                .status(RobotStatus.EN_ROUTE).curWeight(0.3f).currentParcel(parcel).fleet(fleet).build();
+        parcel.setRobot(robot);
+        return robot;
+    }
+
+    @ParameterizedTest(name = "{0} -> {1}")
     @CsvSource({"CREATED, IN_TRANSIT", "DELIVERED, CREATED", "CREATED, CANCELLED"})
     @Requirement("TG-15")
     void updateStatus_refusesStepsOutsideTheOrderFlow(ParcelStatus from, ParcelStatus to) {

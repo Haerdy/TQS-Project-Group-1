@@ -70,6 +70,8 @@ public class ParcelService {
             ParcelStatus.FAILED, EnumSet.of(ParcelStatus.RETURNED));
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** BR8: below this battery a freed robot charges before taking another order. */
+    static final float LOW_BATTERY_THRESHOLD = 20f;
 
     private final ParcelRepository parcelRepository;
     private final EndUserRepository endUserRepository;
@@ -180,7 +182,15 @@ public class ParcelService {
             throw new InvalidStateException(
                     "An order cannot go from " + parcel.getStatus() + " to " + target);
         }
+        ParcelStatus previous = parcel.getStatus();
         changeStatus(parcel, target);
+        if (target == ParcelStatus.DELIVERED || target == ParcelStatus.RETURNED) {
+            // The trip is over: the robot is free again, but the order keeps it for history and revenue (US12).
+            finishTrip(parcel);
+        } else if (previous == ParcelStatus.ASSIGNED && target == ParcelStatus.CREATED) {
+            // Back in the queue: the reserved robot is no longer this order's.
+            releaseRobot(parcel);
+        }
         return toDto(parcelRepository.save(parcel));
     }
 
@@ -290,6 +300,29 @@ public class ParcelService {
                         .map(change -> new ParcelStatusChangeDto(change.getStatus(), change.getChangedAt()))
                         .toList())
                 .build();
+    }
+
+    /**
+     * Frees the robot that carried an order that is now delivered or returned. A robot below the BR8
+     * battery threshold goes to charge instead of taking the next order.
+     */
+    private void finishTrip(Parcel parcel) {
+        Robot robot = parcel.getRobot();
+        if (robot == null) {
+            return;
+        }
+        Parcel carried = robot.getCurrentParcel();
+        if (carried != null && !carried.getId().equals(parcel.getId())) {
+            return; // Already working on another order.
+        }
+        robot.setCurrentParcel(null);
+        robot.setCurWeight(0f);
+        boolean lowBattery = robot.getBattery() != null && robot.getBattery() < LOW_BATTERY_THRESHOLD;
+        robot.setStatus(lowBattery ? RobotStatus.CHARGING : RobotStatus.IDLE);
+        robotRepository.save(robot);
+        if (!lowBattery && robot.getFleet() != null) {
+            eventPublisher.publishEvent(new RobotReleasedEvent(robot.getFleet().getId()));
+        }
     }
 
     private void releaseRobot(Parcel parcel) {
