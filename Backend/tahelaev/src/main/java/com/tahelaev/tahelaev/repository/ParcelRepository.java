@@ -15,6 +15,10 @@ import java.util.UUID;
 public interface ParcelRepository extends JpaRepository<Parcel, Long> {
     Optional<Parcel> findByTrackingCode(String trackingCode);
     List<Parcel> findByFleetId(UUID fleetId);
+
+    @org.springframework.data.jpa.repository.Query(
+            "select distinct p.fleet.id from Parcel p where p.status = :status and p.fleet is not null")
+    List<UUID> findFleetIdsWithStatus(@org.springframework.data.repository.query.Param("status") ParcelStatus status);
     List<Parcel> findByEndUserId(UUID endUserId);
     List<Parcel> findByFleetIdAndStatus(UUID fleetId, ParcelStatus status);
     List<Parcel> findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(UUID fleetId, ParcelStatus status);

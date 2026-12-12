@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.CatalogueFixture;
+import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.jayway.jsonpath.JsonPath;
@@ -18,6 +20,7 @@ import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.PlatformManagerRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import io.cucumber.java.en.And;
 import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
@@ -50,6 +53,9 @@ public class TrackAndCancelSteps {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MedicineRepository medicineRepository;
     @Autowired
     private PlatformManagerRepository platformManagerRepository;
     @Autowired
@@ -83,10 +89,13 @@ public class TrackAndCancelSteps {
                 .baseKmFee(1.50f).refrigeratedKmFee(2.00f).parcelPercentFee(10f).fleet(newFleet).build());
         fleet = fleetRepository.save(newFleet);
         me = endUser();
+        // Active, so the order passes BR3/BR4, but charging, so automatic dispatch (US09) leaves it CREATED
+        // and each scenario can move it through the statuses it is about.
         robotRepository.save(Standard.builder()
                 .name("R-01").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0)
-                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE).fleet(fleet).build());
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.CHARGING).fleet(fleet).build());
 
+        CatalogueFixture.put(medicineRepository, "Paracetamol 500 mg", 3.5, 0.1, false);
         // Placed through the API, so its history starts with CREATED exactly as in production.
         String created = mockMvc.perform(post("/api/parcels")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -110,6 +119,32 @@ public class TrackAndCancelSteps {
                             .content("{\"status\": \"%s\"}".formatted(parcelStatus(step))))
                     .andExpect(status().isOk());
         }
+    }
+
+    @When("my order goes through {string} and {string}")
+    public void myOrderGoesThroughTwoSteps(String first, String second) throws Exception {
+        for (String step : List.of(first, second)) {
+            mockMvc.perform(patch("/api/parcels/{id}/status", myOrder.getId())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"status\": \"%s\"}".formatted(parcelStatus(step))))
+                    .andExpect(status().isOk());
+        }
+    }
+
+    @Then("the robot that carried it is free for the next order")
+    public void theRobotThatCarriedItIsFree() {
+        Robot freed = robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(freed.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(freed.getCurrentParcel()).isNull();
+        assertThat(freed.getCurWeight()).isZero();
+    }
+
+    @And("my order still shows the robot that delivered it")
+    public void myOrderStillShowsTheRobot() throws Exception {
+        mockMvc.perform(get("/api/parcels/{id}", myOrder.getId()).header(USER_HEADER, me.getId()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("DELIVERED"))
+                .andExpect(jsonPath("$.robotId").value(robot.getId().toString()));
     }
 
     @Then("my order page shows {string}, {string}, {string} and {string}, each with a timestamp")

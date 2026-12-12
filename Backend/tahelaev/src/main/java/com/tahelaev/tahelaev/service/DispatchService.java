@@ -77,6 +77,12 @@ public class DispatchService {
         return parcel;
     }
 
+    /** Retries the waiting orders of every hospital that has any (see {@link WaitingOrderDispatcher}). */
+    @Transactional
+    public void dispatchAllWaitingOrders() {
+        parcelRepository.findFleetIdsWithStatus(ParcelStatus.CREATED).forEach(this::processWaitingOrders);
+    }
+
     /**
      * Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
      */

@@ -1,7 +1,10 @@
 package com.tahelaev.tahelaev.domain;
 
+import jakarta.persistence.AttributeOverride;
+import jakarta.persistence.AttributeOverrides;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -37,6 +40,26 @@ public class Fleet {
 
     @Column(name = "fleet_name", nullable = false, unique = true)
     private String fleetName;
+
+    /**
+     * Where the hospital's robots collect orders (its pharmacy). Set by the Platform Admin on
+     * onboarding (US01) and never taken from an order request, so an End User cannot redirect pickups.
+     */
+    @Column(name = "pickup_address")
+    private String pickupAddress;
+
+    /** Coordinates of the pickup point, so dispatch can send the closest robot (US09). */
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "latitude", column = @Column(name = "pickup_latitude")),
+            @AttributeOverride(name = "longitude", column = @Column(name = "pickup_longitude"))
+    })
+    private Location pickupLocation;
+
+    /** The pickup point for new orders; hospitals onboarded before the field existed fall back to their name. */
+    public String effectivePickupAddress() {
+        return pickupAddress == null || pickupAddress.isBlank() ? fleetName : pickupAddress;
+    }
 
     @Column(name = "no_of_robots", nullable = false)
     @Builder.Default

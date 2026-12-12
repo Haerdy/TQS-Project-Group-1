@@ -23,6 +23,18 @@ Feature: Preview the itemized cost before confirming
     And the total is 63.80 €
     And the preview says refrigerated transport is required
 
+  @US07 @BR7
+  Scenario: Prices come from the hospital catalogue, not from the request
+    Given the catalogue sells "Paracetamol 500 mg" for 40.00 € and the route is 2 km
+    When I open the price preview claiming "Paracetamol 500 mg" costs 0.01 € and needs no refrigeration
+    Then I see medicines 40.00 €, transport 3.00 € at 1.50 €/km, hospital fee 4.00 € and platform fee 2.15 €
+    And the total is 49.15 €
+
+  @US07 @BR7
+  Scenario: A medicine that is not in the catalogue cannot be priced
+    When I open the price preview for "Homemade remedy"
+    Then the preview is rejected with "Unknown medicine: Homemade remedy"
+
   @US07
   Scenario: The preview follows the cart
     Given my cart has an item worth 30.00 € and an item worth 10.00 € and the route is 2 km

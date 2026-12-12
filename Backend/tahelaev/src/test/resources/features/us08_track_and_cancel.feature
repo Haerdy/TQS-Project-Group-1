@@ -12,6 +12,13 @@ Feature: Track and cancel my order
     When my order goes through "Assigned", "In transit" and "Delivered"
     Then my order page shows "Created", "Assigned", "In transit" and "Delivered", each with a timestamp
 
+  @US08 @US09
+  Scenario: Delivering my order frees its robot for the next order
+    Given my order is "Assigned"
+    When my order goes through "In transit" and "Delivered"
+    Then the robot that carried it is free for the next order
+    And my order still shows the robot that delivered it
+
   @US08
   Scenario: Status changes appear without reloading
     Given my order is "Assigned" and its page is open

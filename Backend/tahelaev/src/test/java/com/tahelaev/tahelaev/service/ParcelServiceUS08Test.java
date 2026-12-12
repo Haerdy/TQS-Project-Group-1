@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.service;
 
+import org.mockito.Spy;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -14,6 +16,7 @@ import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
+import com.tahelaev.tahelaev.event.RobotReleasedEvent;
 import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.InvalidStateException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
@@ -55,6 +58,10 @@ class ParcelServiceUS08Test {
     private RobotRepository robotRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
 
     @InjectMocks
     private ParcelService parcelService;
@@ -232,7 +239,7 @@ class ParcelServiceUS08Test {
     @Requirement("TG-15")
     void cancelParcel_whenAssigned_makesTheRobotAvailableAgain() {
         Robot robot = Standard.builder().id(UUID.randomUUID()).name("R-01").maxWeight(10f)
-                .status(RobotStatus.EN_ROUTE).curWeight(0.3f).currentParcel(parcel).build();
+                .status(RobotStatus.EN_ROUTE).curWeight(0.3f).currentParcel(parcel).fleet(fleet).build();
         parcel.setStatus(ParcelStatus.ASSIGNED);
         parcel.setRobot(robot);
         whenLookingUp(owner);
@@ -244,6 +251,100 @@ class ParcelServiceUS08Test {
         assertThat(robot.getCurWeight()).isZero();
         assertThat(parcel.getRobot()).isNull();
         verify(robotRepository).save(robot);
+        // BR11: the freed robot is offered to the hospital's next waiting order.
+        verify(eventPublisher).publishEvent(new RobotReleasedEvent(fleet.getId()));
+    }
+
+    @ParameterizedTest(name = "{0} -> {1}")
+    @CsvSource({"IN_TRANSIT, DELIVERED", "FAILED, RETURNED"})
+    @Requirement("TG-15")
+    void updateStatus_whenTheTripIsOver_freesTheRobotButKeepsItOnTheOrder(ParcelStatus from, ParcelStatus to) {
+        Robot robot = carrying(80f);
+        parcel.setStatus(from);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(to));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(robot.getCurrentParcel()).isNull();
+        assertThat(robot.getCurWeight()).isZero();
+        assertThat(parcel.getRobot()).isSameAs(robot);
+        verify(robotRepository).save(robot);
+        verify(eventPublisher).publishEvent(new RobotReleasedEvent(fleet.getId()));
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_deliveredWithLowBattery_sendsTheRobotToCharge() {
+        Robot robot = carrying(15f);
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.DELIVERED));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.CHARGING);
+        assertThat(robot.getCurrentParcel()).isNull();
+        verify(eventPublisher, never()).publishEvent(any(RobotReleasedEvent.class));
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_deliveredWhileTheRobotAlreadyCarriesAnotherOrder_leavesTheRobotAlone() {
+        Robot robot = carrying(80f);
+        Parcel next = Parcel.builder().id(8L).build();
+        robot.setCurrentParcel(next);
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.DELIVERED));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
+        assertThat(robot.getCurrentParcel()).isSameAs(next);
+        verify(robotRepository, never()).save(robot);
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_backToTheQueue_releasesTheReservedRobot() {
+        Robot robot = carrying(80f);
+        parcel.setStatus(ParcelStatus.ASSIGNED);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.CREATED));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(parcel.getRobot()).isNull();
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_toInTransit_keepsTheRobotBusy() {
+        Robot robot = carrying(80f);
+        parcel.setStatus(ParcelStatus.ASSIGNED);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.IN_TRANSIT));
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
+        assertThat(robot.getCurrentParcel()).isSameAs(parcel);
+    }
+
+    @Test
+    @Requirement("TG-15")
+    void updateStatus_deliveredWithoutARobot_isStillAccepted() {
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        when(parcelRepository.findById(7L)).thenReturn(Optional.of(parcel));
+
+        assertThat(parcelService.updateStatus(7L, new ParcelStatusUpdateDto(ParcelStatus.DELIVERED)).getStatus())
+                .isEqualTo(ParcelStatus.DELIVERED);
+        verify(robotRepository, never()).save(any());
+    }
+
+    private Robot carrying(float battery) {
+        Robot robot = Standard.builder().id(UUID.randomUUID()).name("R-01").maxWeight(10f).battery(battery)
+                .status(RobotStatus.EN_ROUTE).curWeight(0.3f).currentParcel(parcel).fleet(fleet).build();
+        parcel.setRobot(robot);
+        return robot;
     }
 
     @ParameterizedTest(name = "{0} -> {1}")

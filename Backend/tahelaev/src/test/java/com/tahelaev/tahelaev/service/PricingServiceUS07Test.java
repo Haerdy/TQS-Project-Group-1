@@ -1,13 +1,15 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.domain.Item;
+import com.tahelaev.tahelaev.domain.Medicine;
+import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.PlatformManager;
 import com.tahelaev.tahelaev.domain.PlatformPricePolicy;
-import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.MonthlyRevenueReportDto;
 import com.tahelaev.tahelaev.dto.PricePreviewRequestDto;
@@ -16,6 +18,7 @@ import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -23,9 +26,12 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
+import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -41,6 +47,15 @@ class PricingServiceUS07Test {
 
     @Mock
     private ParcelRepository parcelRepository;
+
+    private final Map<String, Medicine> medicines = new HashMap<>();
+
+    @Spy
+    private MedicineCatalogue medicineCatalogue = TestCatalogues.backedBy(medicines);
+
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
 
     @InjectMocks
     private PricingService pricingService;
@@ -229,8 +244,10 @@ class PricingServiceUS07Test {
                 .build();
     }
 
-    private static ItemCreateDto item(String name, float value, boolean tempSensitive) {
-        return ItemCreateDto.builder().name(name).value(value).weight(0.1f).isTempSensitive(tempSensitive).build();
+    /** Puts the medicine in the catalogue at this price and returns an order line for it. */
+    private ItemCreateDto item(String name, float value, boolean tempSensitive) {
+        medicines.put(name, TestCatalogues.medicine(name, value, 0.1f, tempSensitive));
+        return ItemCreateDto.builder().name(name).build();
     }
 
     static Fleet fleetWithPolicies(float baseRate, float refrigeratedRate, float hospitalPercent,
