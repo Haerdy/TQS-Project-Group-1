@@ -1,7 +1,9 @@
 package com.tahelaev.tahelaev.controller;
 
+import com.tahelaev.tahelaev.auth.AuthenticatedUser;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
+import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.Size;
@@ -15,6 +17,7 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -143,5 +146,40 @@ class ParcelControllerTest {
 
         verify(parcelService).cancelParcel(1L, userId);
         verify(parcelService).updateStatus(eq(1L), any(ParcelStatusUpdateDto.class));
+    }
+
+    @Test
+    void streamStatus_forPlatformAdmin_startsFromTheOrderWhenItHasNoHistory() throws Exception {
+        LocalDateTime created = LocalDateTime.of(2026, 12, 13, 9, 0);
+        AuthenticatedUser admin = new AuthenticatedUser(UUID.randomUUID(), "Admin", "admin@test", "PLATFORM_ADMIN", null);
+        when(parcelService.getParcelById(5L)).thenReturn(ParcelDto.builder()
+                .id(5L).status(ParcelStatus.CREATED).createdAt(created).statusHistory(List.of()).build());
+
+        mockMvc.perform(get("/api/parcels/5/events")
+                        .requestAttr(AuthenticatedUser.SESSION_ATTRIBUTE, admin)
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isOk());
+
+        verify(parcelStatusStream).subscribe(5L, new ParcelStatusChangeDto(ParcelStatus.CREATED, created));
+    }
+
+    @Test
+    void streamStatus_forItsOwner_startsFromTheLatestStatusChange() throws Exception {
+        UUID ownerId = UUID.randomUUID();
+        LocalDateTime assigned = LocalDateTime.of(2026, 12, 13, 9, 5);
+        AuthenticatedUser owner = new AuthenticatedUser(ownerId, "Owner", "owner@test", "END_USER", UUID.randomUUID());
+        when(parcelService.getParcelForUser(6L, ownerId)).thenReturn(ParcelDto.builder()
+                .id(6L).status(ParcelStatus.ASSIGNED)
+                .statusHistory(List.of(
+                        new ParcelStatusChangeDto(ParcelStatus.CREATED, assigned.minusMinutes(5)),
+                        new ParcelStatusChangeDto(ParcelStatus.ASSIGNED, assigned)))
+                .build());
+
+        mockMvc.perform(get("/api/parcels/6/events")
+                        .requestAttr(AuthenticatedUser.SESSION_ATTRIBUTE, owner)
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(status().isOk());
+
+        verify(parcelStatusStream).subscribe(6L, new ParcelStatusChangeDto(ParcelStatus.ASSIGNED, assigned));
     }
 }

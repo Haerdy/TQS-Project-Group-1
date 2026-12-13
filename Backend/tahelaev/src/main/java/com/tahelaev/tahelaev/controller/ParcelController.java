@@ -106,7 +106,6 @@ public class ParcelController {
 
     /** The status the page starts from: the latest change on record, or the order itself if none. */
     private static ParcelStatusChangeDto currentStatus(ParcelDto parcel) {
-        if (parcel == null) return null;
         List<ParcelStatusChangeDto> history = parcel.getStatusHistory();
         LocalDateTime changedAt = history == null || history.isEmpty()
                 ? parcel.getCreatedAt()
