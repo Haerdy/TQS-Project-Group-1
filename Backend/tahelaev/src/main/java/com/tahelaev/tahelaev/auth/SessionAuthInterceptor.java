@@ -92,6 +92,8 @@ public class SessionAuthInterceptor implements HandlerInterceptor {
         }
         if (path.startsWith("/api/robots")) return "SYSTEM_ADMIN".equals(role) || ("PLATFORM_ADMIN".equals(role) && get);
         if (path.startsWith("/api/alerts")) return "SYSTEM_ADMIN".equals(role);
+        // The medicine catalogue is read-only reference data for every signed-in role.
+        if (path.equals("/api/medicines")) return get;
         if (path.startsWith("/api/pricing")) {
             if (path.equals("/api/pricing/reports")) return "PLATFORM_ADMIN".equals(role);
             if (path.startsWith("/api/pricing/reports/")) return get && ("PLATFORM_ADMIN".equals(role) || "SYSTEM_ADMIN".equals(role));

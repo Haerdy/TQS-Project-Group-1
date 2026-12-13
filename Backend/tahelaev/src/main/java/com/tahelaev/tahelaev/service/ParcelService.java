@@ -4,6 +4,7 @@ import com.tahelaev.tahelaev.domain.DeliveryCost;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Item;
+import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
@@ -11,14 +12,16 @@ import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.domain.SystemAdmin;
 import com.tahelaev.tahelaev.domain.User;
 import com.tahelaev.tahelaev.dto.DeliveryCostDto;
-import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.ItemDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
+import com.tahelaev.tahelaev.event.OrderCreatedEvent;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
+import com.tahelaev.tahelaev.event.RobotReleasedEvent;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
@@ -68,6 +71,8 @@ public class ParcelService {
             ParcelStatus.FAILED, EnumSet.of(ParcelStatus.RETURNED));
 
     private static final SecureRandom RANDOM = new SecureRandom();
+    /** BR8: below this battery a freed robot charges before taking another order. */
+    static final float LOW_BATTERY_THRESHOLD = 20f;
 
     private final ParcelRepository parcelRepository;
     private final EndUserRepository endUserRepository;
@@ -75,6 +80,8 @@ public class ParcelService {
     private final RobotRepository robotRepository;
     private final UserRepository userRepository;
     private final PricingService pricingService;
+    private final MedicineCatalogue medicineCatalogue;
+    private final RoutePlanner routePlanner;
     private final ApplicationEventPublisher eventPublisher;
 
     /**
@@ -92,11 +99,15 @@ public class ParcelService {
             throw new ResourceNotFoundException(HOSPITAL_NOT_FOUND);
         }
 
-        List<Item> items = request.getItems().stream().map(this::toItem).toList();
+        // Prices, weights and cold-chain needs come from the catalogue, never from the request (BR3, BR4, BR7).
+        List<Item> items = medicineCatalogue.toItems(request.getItems());
         float totalWeight = (float) items.stream().mapToDouble(item -> item.getWeight() * item.getQuantity()).sum();
         boolean needsRefrigeration = items.stream().anyMatch(Item::isTempSensitive);
 
         checkRobotsCanCarry(fleet, totalWeight, needsRefrigeration);
+
+        // BR7: the route, and so the transport price, is measured by the server, not taken from the client.
+        RoutePlanner.Route route = routePlanner.plan(fleet, request.getDeliveryAddress(), request.getDistanceKm());
 
         LocalDateTime createdAt = LocalDateTime.now();
         Parcel parcel = Parcel.builder()
@@ -106,7 +117,10 @@ public class ParcelService {
                 .size(request.getSize() == null ? Size.M : request.getSize())
                 .weight(totalWeight)
                 .needsRefrigeration(needsRefrigeration)
-                .pickupAddress(request.getPickupAddress())
+                // The hospital decides where its robots collect orders, never the client.
+                .pickupAddress(fleet.effectivePickupAddress())
+                .pickupLocation(route.pickup())
+                .deliveryLocation(route.destination())
                 .deliveryAddress(request.getDeliveryAddress())
                 .pickupDeadline(request.getPickupDeadline())
                 .isUrgent(request.isUrgent())
@@ -115,13 +129,16 @@ public class ParcelService {
                 .endUser(endUser)
                 .fleet(fleet)
                 .deliveryCost(pricingService.computeDeliveryCost(
-                        fleet, request.getDistanceKm(), items, needsRefrigeration))
+                        fleet, route.distanceKm(), items, needsRefrigeration))
                 .build();
         items.forEach(item -> item.setParcel(parcel));
         parcel.getItems().addAll(items);
         recordStatus(parcel, ParcelStatus.CREATED, createdAt);
 
-        return toDto(parcelRepository.save(parcel));
+        Parcel saved = parcelRepository.save(parcel);
+        // US09: try to assign a robot right away; the response then shows ASSIGNED and the robot.
+        eventPublisher.publishEvent(new OrderCreatedEvent(saved));
+        return toDto(saved);
     }
 
     /**
@@ -153,7 +170,7 @@ public class ParcelService {
             default -> throw new InvalidStateException(CANNOT_CANCEL);
         }
         changeStatus(parcel, ParcelStatus.CANCELLED);
-        // TODO(TG-16): once dispatch exists, a freed robot should pick up the next waiting order.
+        // The freed robot is offered to the next waiting order (RobotReleasedEvent, BR11).
         return toDto(parcelRepository.save(parcel));
     }
 
@@ -170,7 +187,15 @@ public class ParcelService {
             throw new InvalidStateException(
                     "An order cannot go from " + parcel.getStatus() + " to " + target);
         }
+        ParcelStatus previous = parcel.getStatus();
         changeStatus(parcel, target);
+        if (target == ParcelStatus.DELIVERED || target == ParcelStatus.RETURNED) {
+            // The trip is over: the robot is free again, but the order keeps it for history and revenue (US12).
+            finishTrip(parcel);
+        } else if (previous == ParcelStatus.ASSIGNED && target == ParcelStatus.CREATED) {
+            // Back in the queue: the reserved robot is no longer this order's.
+            releaseRobot(parcel);
+        }
         return toDto(parcelRepository.save(parcel));
     }
 
@@ -282,6 +307,29 @@ public class ParcelService {
                 .build();
     }
 
+    /**
+     * Frees the robot that carried an order that is now delivered or returned. A robot below the BR8
+     * battery threshold goes to charge instead of taking the next order.
+     */
+    private void finishTrip(Parcel parcel) {
+        Robot robot = parcel.getRobot();
+        if (robot == null) {
+            return;
+        }
+        Parcel carried = robot.getCurrentParcel();
+        if (carried != null && !carried.getId().equals(parcel.getId())) {
+            return; // Already working on another order.
+        }
+        robot.setCurrentParcel(null);
+        robot.setCurWeight(0f);
+        boolean lowBattery = robot.getBattery() != null && robot.getBattery() < LOW_BATTERY_THRESHOLD;
+        robot.setStatus(lowBattery ? RobotStatus.CHARGING : RobotStatus.IDLE);
+        robotRepository.save(robot);
+        if (!lowBattery && robot.getFleet() != null) {
+            eventPublisher.publishEvent(new RobotReleasedEvent(robot.getFleet().getId()));
+        }
+    }
+
     private void releaseRobot(Parcel parcel) {
         Robot robot = parcel.getRobot();
         if (robot == null) {
@@ -292,6 +340,7 @@ public class ParcelService {
         robot.setStatus(RobotStatus.IDLE);
         robotRepository.save(robot);
         parcel.setRobot(null);
+        if (robot.getFleet() != null) eventPublisher.publishEvent(new RobotReleasedEvent(robot.getFleet().getId()));
     }
 
     private static void recordStatus(Parcel parcel, ParcelStatus status, LocalDateTime changedAt) {
@@ -318,18 +367,6 @@ public class ParcelService {
         if (totalWeight > largestCapacity) {
             throw new BusinessRuleViolationException(TOO_HEAVY);
         }
-    }
-
-    private Item toItem(ItemCreateDto dto) {
-        return Item.builder()
-                .name(dto.getName())
-                .value(dto.getValue())
-                .iva(dto.getIva())
-                .weight(dto.getWeight())
-                .quantity(dto.getQuantity() == null ? 1 : dto.getQuantity())
-                .isTempSensitive(dto.isTempSensitive())
-                .temp(dto.getTemp())
-                .build();
     }
 
     private static ItemDto toDto(Item item) {

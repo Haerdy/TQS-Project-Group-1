@@ -26,9 +26,6 @@ public class ParcelCreateRequestDto {
     @NotNull(message = "Fleet ID is required")
     private UUID fleetId;
 
-    @NotBlank(message = "Pickup address is required")
-    private String pickupAddress;
-
     @NotBlank(message = "Destination is required")
     private String deliveryAddress;
 
@@ -38,7 +35,8 @@ public class ParcelCreateRequestDto {
     @JsonProperty("isUrgent")
     private boolean isUrgent;
     private LocalDateTime pickupDeadline;
-    private float distanceKm;
+    /** Only used when geocoding is switched off; otherwise the server measures the route itself. */
+    private Float distanceKm;
 
     @NotEmpty(message = "Add at least one medicine")
     private List<ItemCreateDto> items;
