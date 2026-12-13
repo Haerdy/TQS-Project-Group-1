@@ -6,6 +6,7 @@ import com.tahelaev.tahelaev.dto.ManualReassignRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelPriorityUpdateDto;
+import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.ParcelService;
@@ -27,6 +28,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -96,9 +98,20 @@ public class ParcelController {
     public SseEmitter streamStatus(@PathVariable Long id,
             @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user,
             @RequestHeader(value = USER_HEADER, required = false) UUID legacyUserId) {
-        if (user != null && "PLATFORM_ADMIN".equals(user.role())) parcelService.getParcelById(id);
-        else parcelService.getParcelForUser(id, callerId(user, legacyUserId));
-        return parcelStatusStream.subscribe(id);
+        ParcelDto parcel = user != null && "PLATFORM_ADMIN".equals(user.role())
+                ? parcelService.getParcelById(id)
+                : parcelService.getParcelForUser(id, callerId(user, legacyUserId));
+        return parcelStatusStream.subscribe(id, currentStatus(parcel));
+    }
+
+    /** The status the page starts from: the latest change on record, or the order itself if none. */
+    private static ParcelStatusChangeDto currentStatus(ParcelDto parcel) {
+        if (parcel == null) return null;
+        List<ParcelStatusChangeDto> history = parcel.getStatusHistory();
+        LocalDateTime changedAt = history == null || history.isEmpty()
+                ? parcel.getCreatedAt()
+                : history.get(history.size() - 1).getChangedAt();
+        return new ParcelStatusChangeDto(parcel.getStatus(), changedAt);
     }
 
     @PostMapping("/{id}/cancel")
