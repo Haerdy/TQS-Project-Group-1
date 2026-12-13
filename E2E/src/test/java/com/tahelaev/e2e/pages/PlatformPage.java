@@ -34,6 +34,15 @@ public class PlatformPage {
                 page.getByText(name, new Page.GetByTextOptions().setExact(true))));
     }
 
+    /** The hospital's read-only support view: its fleet and its active orders. */
+    public void openSupport(String hospital) {
+        hospital(hospital).getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Open support")).click();
+    }
+
+    public Locator supportHeading(String hospital) {
+        return page.getByRole(AriaRole.HEADING, new Page.GetByRoleOptions().setName("Read-only support · " + hospital));
+    }
+
     public void openRevenue() {
         page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Revenue").setExact(true)).click();
     }
