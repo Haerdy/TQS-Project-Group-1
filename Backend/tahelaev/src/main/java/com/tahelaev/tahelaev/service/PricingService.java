@@ -7,10 +7,10 @@ import com.tahelaev.tahelaev.domain.Item;
 import com.tahelaev.tahelaev.domain.PlatformPricePolicy;
 import com.tahelaev.tahelaev.dto.PlatformFeeUpdateDto;
 import com.tahelaev.tahelaev.dto.PlatformPricePolicyDto;
-import com.tahelaev.tahelaev.dto.ItemCreateDto;
 import com.tahelaev.tahelaev.dto.MonthlyRevenueReportDto;
 import com.tahelaev.tahelaev.dto.PricePreviewRequestDto;
 import com.tahelaev.tahelaev.dto.PricePreviewResponseDto;
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.repository.FleetRepository;
@@ -46,18 +46,20 @@ public class PricingService {
     private final FleetRepository fleetRepository;
     private final ParcelRepository parcelRepository;
     private final PlatformPricePolicyRepository platformPricePolicyRepository;
+    private final MedicineCatalogue medicineCatalogue;
+    private final RoutePlanner routePlanner;
 
     @Transactional(readOnly = true)
     public PricePreviewResponseDto calculatePricePreview(PricePreviewRequestDto request) {
         Fleet fleet = fleetRepository.findById(request.getFleetId())
                 .orElseThrow(() -> new ResourceNotFoundException(HOSPITAL_NOT_FOUND));
 
-        boolean needsRefrigeration = request.getItems().stream().anyMatch(ItemCreateDto::isTempSensitive);
-        BigDecimal parcelValue = request.getItems().stream()
-                .map(item -> lineValue(item.getValue(), item.getQuantity() == null ? 1 : item.getQuantity()))
-                .reduce(BigDecimal.ZERO, BigDecimal::add);
-
-        DeliveryCost cost = compute(fleet, request.getDistanceKm(), parcelValue, needsRefrigeration);
+        // Prices and cold-chain needs come from the catalogue, never from the request (BR7).
+        List<Item> items = medicineCatalogue.toItems(request.getItems());
+        boolean needsRefrigeration = items.stream().anyMatch(Item::isTempSensitive);
+        // BR7: the distance is measured by the server from the hospital to the geocoded destination.
+        float distanceKm = routePlanner.plan(fleet, request.getDeliveryAddress(), request.getDistanceKm()).distanceKm();
+        DeliveryCost cost = computeDeliveryCost(fleet, distanceKm, items, needsRefrigeration);
 
         return PricePreviewResponseDto.builder()
                 .medicinesTotal(cost.getParcelItemsTotal())

@@ -20,18 +20,4 @@ export const ROLE_LABEL = {
   PLATFORM_ADMIN: 'Platform admin',
 };
 
-// Medicine catalogue (from the seeded items table).
-export const CATALOGUE = [
-  { name: 'Insulina Glargina 100 UI/ml', value: 35.5, iva: 6, weight: 0.15, isTempSensitive: true, temp: 4 },
-  { name: 'Insulina Asparte Caneta', value: 42.0, iva: 6, weight: 0.2, isTempSensitive: true, temp: 4 },
-  { name: 'Vacina Antigripal Tetravalente', value: 16.5, iva: 6, weight: 0.1, isTempSensitive: true, temp: 5 },
-  { name: 'Ibuprofeno 400 mg (20 comp)', value: 4.5, iva: 6, weight: 0.08, isTempSensitive: false },
-  { name: 'Paracetamol 500 mg (20 comp)', value: 3.2, iva: 6, weight: 0.07, isTempSensitive: false },
-  { name: 'Amoxicilina 500 mg (16 cáps)', value: 6.8, iva: 6, weight: 0.1, isTempSensitive: false },
-  { name: 'Omeprazol 20 mg (28 cáps)', value: 5.1, iva: 6, weight: 0.06, isTempSensitive: false },
-  { name: 'Soro Fisiológico 0.9% 500ml', value: 1.95, iva: 6, weight: 0.52, isTempSensitive: false },
-  { name: 'Termômetro Digital Clínico', value: 9.9, iva: 23, weight: 0.08, isTempSensitive: false },
-  { name: 'Antialérgico Cetirizina 10mg', value: 6.1, iva: 6, weight: 0.05, isTempSensitive: false },
-];
-
 export const fleetName = (id) => FLEETS.find((f) => f.id === id)?.fleetName ?? 'Unknown hospital';
