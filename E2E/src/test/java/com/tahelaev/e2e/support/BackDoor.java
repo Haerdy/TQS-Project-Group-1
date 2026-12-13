@@ -10,7 +10,10 @@ import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.RequestOptions;
 
 import java.util.EnumMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * The tests' back door (Lab 4, B.2): arranges data and checks what was stored through the REST API, so that the
@@ -19,10 +22,14 @@ import java.util.Map;
  * The API needs a signed-in session (US02) and checks the caller's role and hospital (BR10), so every call is made
  * as the user who may make it: a patient places and reads her own orders, her hospital's System Admin dispatches
  * them, moves them on and reads its robots. Each persona signs in once per run and keeps its session cookie.
+ * <p>
+ * Orders take a robot as soon as they are placed (US09), so a scenario that leaves orders open would leave the
+ * next one fewer free robots: {@link World} finishes them after every scenario.
  */
 public final class BackDoor {
 
     private static final String JSON = "application/json";
+    private static final Set<String> OPEN = Set.of("CREATED", "ASSIGNED", "IN_TRANSIT");
 
     private final Playwright playwright;
     private final String baseUrl;
@@ -45,24 +52,18 @@ public final class BackDoor {
     public JsonObject createOrderNaming(Persona caller, Persona patient, Map<Medicine, Integer> cart) {
         JsonArray items = new JsonArray();
         cart.forEach((medicine, quantity) -> {
+            // Only which medicine and how many: the server prices, weighs and classifies it (US07, BR4).
             JsonObject item = new JsonObject();
             item.addProperty("name", medicine.displayName);
-            item.addProperty("value", medicine.value);
-            item.addProperty("iva", medicine.iva);
-            item.addProperty("weight", medicine.weightKg);
             item.addProperty("quantity", quantity);
-            item.addProperty("isTempSensitive", medicine.temperatureSensitive);
-            if (medicine.temperatureSensitive) {
-                item.addProperty("temp", 4);
-            }
             items.add(item);
         });
         JsonObject order = new JsonObject();
         order.addProperty("endUserId", patient.id);
         order.addProperty("fleetId", patient.hospital.fleetId);
-        order.addProperty("pickupAddress", patient.hospital.pharmacy);
-        order.addProperty("deliveryAddress", patient.address);
-        order.addProperty("distanceKm", 2);
+        // The caller's own address: the server sends the order from the caller's hospital, and another
+        // hospital's patient may live outside its delivery area.
+        order.addProperty("deliveryAddress", caller.address);
         order.addProperty("isUrgent", false);
         order.add("items", items);
 
@@ -81,15 +82,54 @@ public final class BackDoor {
         return json(as(owner).get("/api/parcels/" + order.get("id").getAsLong()), 200);
     }
 
-    /** Runs dispatch for the order (US09), which assigns it to an available robot of its hospital. */
-    public JsonObject dispatch(JsonObject order) {
-        JsonObject dispatched = json(adminFor(order).post("/api/parcels/" + order.get("id").getAsLong() + "/dispatch"),
-                200);
-        if (dispatched.get("robotId") == null || dispatched.get("robotId").isJsonNull()) {
+    /**
+     * The order once a robot has it. Orders are dispatched as soon as they are placed (US09), so this only runs
+     * dispatch again for an order that was left waiting.
+     */
+    public JsonObject assigned(JsonObject order) {
+        JsonObject assigned = hasRobot(order) ? order
+                : json(adminFor(order).post("/api/parcels/" + order.get("id").getAsLong() + "/dispatch"), 200);
+        if (!hasRobot(assigned)) {
             throw new IllegalStateException("No robot was available for order " + order.get("trackingCode")
                     + ": start the scenarios from a fresh stack (see README)");
         }
-        return dispatched;
+        return assigned;
+    }
+
+    public static boolean hasRobot(JsonObject order) {
+        return order.has("robotId") && !order.get("robotId").isJsonNull();
+    }
+
+    /** The patient's orders that are not finished yet: waiting, assigned or in transit. */
+    public Map<Long, JsonObject> openOrders(Persona patient) {
+        APIResponse response = as(patient).get("/api/parcels/user/" + patient.id);
+        if (response.status() != 200) {
+            throw new IllegalStateException("Listing orders answered " + response.status() + ": " + response.text());
+        }
+        Map<Long, JsonObject> open = new LinkedHashMap<>();
+        for (var element : JsonParser.parseString(response.text()).getAsJsonArray()) {
+            JsonObject order = element.getAsJsonObject();
+            if (OPEN.contains(order.get("status").getAsString())) {
+                open.put(order.get("id").getAsLong(), order);
+            }
+        }
+        return open;
+    }
+
+    /**
+     * Finishes the patient's open orders that are not in {@code keep}, so that their robots are free for the next
+     * scenario: waiting ones are cancelled first (so a freed robot is not handed to them), then assigned ones, and
+     * orders already in transit are delivered.
+     */
+    public void finishOpenOrders(Persona patient, Set<Long> keep) {
+        Map<Long, JsonObject> open = openOrders(patient);
+        open.keySet().removeAll(keep);
+        for (String status : List.of("CREATED", "ASSIGNED")) {
+            open.values().stream().filter(o -> status.equals(o.get("status").getAsString())).forEach(o ->
+                    json(as(patient).post("/api/parcels/" + o.get("id").getAsLong() + "/cancel"), 200));
+        }
+        open.values().stream().filter(o -> "IN_TRANSIT".equals(o.get("status").getAsString()))
+                .forEach(o -> changeStatus(o, "DELIVERED"));
     }
 
     /** Moves the order on, as a robot or dispatch would (e.g. IN_TRANSIT when the robot picks it up). */

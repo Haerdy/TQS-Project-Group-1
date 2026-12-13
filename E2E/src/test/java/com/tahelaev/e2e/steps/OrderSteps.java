@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.tahelaev.e2e.pages.NewOrderPage;
 import com.tahelaev.e2e.pages.OrderPage;
 import com.tahelaev.e2e.pages.OrdersPage;
+import com.tahelaev.e2e.support.BackDoor;
 import com.tahelaev.e2e.support.Medicine;
 import com.tahelaev.e2e.support.Persona;
 import com.tahelaev.e2e.support.World;
@@ -18,6 +19,7 @@ import java.util.Map;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Glue for features/us06_place_order.feature and features/us08_my_orders.feature. */
 public class OrderSteps {
@@ -74,6 +76,11 @@ public class OrderSteps {
     public void theDestinationIsAlreadyMyAddress(String address) {
         assertThat(newOrder.destination()).hasValue(address);
         destination = address;
+    }
+
+    @When("it will be collected at my hospital's pharmacy {string}")
+    public void itWillBeCollectedAt(String pharmacy) {
+        assertThat(newOrder.pickupPoint()).hasText(pharmacy);
     }
 
     @When("I confirm the order at the price shown")
@@ -138,10 +145,27 @@ public class OrderSteps {
                 () -> assertEquals(pickupCode, stored.get("pickupCode").getAsString(), "pickup code"),
                 () -> assertEquals(expectedItems, storedItems, "medicines"),
                 () -> assertEquals(destination, stored.get("deliveryAddress").getAsString(), "destination"),
+                () -> assertEquals(me.hospital.pharmacy, stored.get("pickupAddress").getAsString(), "pickup point"),
                 () -> assertEquals(weightKg, stored.get("weight").getAsDouble(), 0.001, "total weight"),
                 () -> assertEquals(previewedTotal,
                         stored.getAsJsonObject("deliveryCost").get("totalAmount").getAsDouble(), 0.005,
                         "total price frozen at confirmation"));
+    }
+
+    /** US09: dispatch runs when the order is placed, so the confirmed order already has its robot. */
+    @Then("a robot of my hospital was assigned to it as soon as I confirmed")
+    public void aRobotWasAssignedAsSoonAsIConfirmed() {
+        Persona me = Persona.MARIA_SILVA;
+        JsonObject stored = World.backDoor().orderByTrackingCode(me, trackingCode);
+        assertTrue(BackDoor.hasRobot(stored), "no robot was assigned to " + trackingCode);
+        String robotId = stored.get("robotId").getAsString();
+        assertAll(
+                () -> assertEquals("ASSIGNED", stored.get("status").getAsString(), "status"),
+                // Only a robot of her hospital is found through the hospital's fleet (BR10).
+                () -> assertEquals(robotId, World.backDoor().robot(me.hospital, robotId).get("id").getAsString(),
+                        "robot of " + me.hospital));
+        // The order page names the robot by the start of its id, instead of "Waiting for a robot".
+        assertThat(order.robot()).hasText(robotId.substring(0, 8));
     }
 
     @Then("I see the order's tracking code, pickup code and medicines")

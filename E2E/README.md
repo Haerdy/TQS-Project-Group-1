@@ -15,7 +15,8 @@ never run on every push: they need the whole stack already running.
    ```
 
    The frontend answers on http://localhost and proxies `/api` to the backend. Stop the development stack first
-   if it is running: both use ports 80, 8080 and 5432. Afterwards, remove the test stack and its data with:
+   if it is running: both use ports 80, 8080 and 5432 (or move one with `FRONTEND_PORT`, `BACKEND_PORT` and
+   `POSTGRES_PORT`, and point `e2e.baseUrl` at the frontend). Afterwards, remove the test stack and its data with:
 
    ```bash
    docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml down -v
@@ -52,12 +53,18 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
   the seeded demo accounts (`support/Persona`), through the form in `SignInPage`.
 - **The back door signs in too.** The API needs a session and checks role and hospital (US02, BR10), so each
   call is made as the user allowed to make it: the patient places and reads her orders, her hospital's System
-  Admin dispatches them and moves them on.
+  Admin moves them on.
 - **User-facing locators** (role, label, text) first, as a user or a screen reader finds the element.
 - **No sleeps.** Playwright waits for elements, and its assertions retry until their timeout.
+- **A stand-in for the geocoder.** The backend geocodes every destination with OpenStreetMap Nominatim to measure
+  the route it prices (BR7). In the test stack it asks `geocoder-stub/` instead, an nginx with fixed answers, so a
+  run sends no automated traffic to the public service and always measures the same routes: an address naming
+  Coimbra is near Hospital Coimbra, one naming Porto is outside the delivery area, one naming Nowhere is not
+  found, and any other is near Hospital Aveiro.
 - **Isolation.** Every scenario gets a new browser context (no signed-in persona or local storage carried over)
   and creates its own orders, identified by their tracking codes, so scenarios do not depend on their order.
-  Some scenarios dispatch an order to a robot and leave it in transit, so each run takes robots out of the
-  seeded fleet: recreate the stack (`down -v`, then `up`) before every run.
+  An order takes a robot as soon as it is placed (US09), so after every scenario `World` cancels (or delivers)
+  the orders it left open and their robots are free again. Robots and hospitals the scenarios create stay, so
+  recreate the stack (`down -v`, then `up`) before every run.
 - **Tags** link each scenario to its user story and business rules (`@US06`, `@BR4`, …) for Xray; every
   scenario here also carries `@e2e`.

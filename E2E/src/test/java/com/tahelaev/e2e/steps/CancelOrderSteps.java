@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.tahelaev.e2e.pages.OrderPage;
 import com.tahelaev.e2e.pages.OrdersPage;
+import com.tahelaev.e2e.support.BackDoor;
 import com.tahelaev.e2e.support.Medicine;
 import com.tahelaev.e2e.support.Persona;
 import com.tahelaev.e2e.support.World;
@@ -23,6 +24,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 public class CancelOrderSteps {
 
     private static final Persona ME = Persona.MARIA_SILVA;
+    /** More than the demo hospital's refrigerated robots, plus any a scenario activated. */
+    private static final int MAX_ORDERS_TO_FILL_THE_FLEET = 10;
     /** How the order page shows when a step was reached, e.g. "10/12/2026, 16:05" (en-GB, short). */
     private static final Pattern TIMESTAMP = Pattern.compile("\\d{2}/\\d{2}/\\d{4}, \\d{2}:\\d{2}");
 
@@ -32,16 +35,26 @@ public class CancelOrderSteps {
     private JsonObject order;
     private String robotId;
 
+    /**
+     * Orders are dispatched as soon as they are placed (US09), so an order only waits when no robot can take it.
+     * Insulin needs a refrigerated robot (BR4): insulin orders are placed until the hospital's refrigerated robots
+     * are all taken and one is left waiting. The others are cancelled after the scenario (see World).
+     */
     @Given("I have an order waiting for a robot")
     public void iHaveAnOrderWaitingForARobot() {
-        order = World.backDoor().createOrder(ME, Map.of(Medicine.PARACETAMOL, 1));
-        assertEquals("CREATED", order.get("status").getAsString(), "precondition: no robot yet");
+        for (int placed = 0; placed < MAX_ORDERS_TO_FILL_THE_FLEET; placed++) {
+            order = World.backDoor().createOrder(ME, Map.of(Medicine.INSULINA_GLARGINA, 1));
+            if (!BackDoor.hasRobot(order)) {
+                assertEquals("CREATED", order.get("status").getAsString(), "precondition: waiting for a robot");
+                return;
+            }
+        }
+        throw new IllegalStateException("Every insulin order found a refrigerated robot: start from a fresh stack");
     }
 
     @Given("I have an order assigned to a robot")
     public void iHaveAnOrderAssignedToARobot() {
-        iHaveAnOrderWaitingForARobot();
-        order = World.backDoor().dispatch(order);
+        order = World.backDoor().assigned(World.backDoor().createOrder(ME, Map.of(Medicine.PARACETAMOL, 1)));
         robotId = order.get("robotId").getAsString();
         assertEquals("ASSIGNED", order.get("status").getAsString(), "precondition: a robot is assigned");
     }

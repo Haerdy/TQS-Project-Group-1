@@ -16,11 +16,10 @@ public class FleetPage {
     }
 
     /**
-     * Opens the fleet freshly loaded. An admin lands on this screen right after signing in, and clicking "Fleet"
-     * again does not reload it, so a robot arranged after sign-in would not be listed: load the app again instead.
+     * Opens the fleet freshly loaded. An admin lands on this screen right after signing in; clicking "Fleet" reloads
+     * it even then, so a robot arranged after sign-in is listed.
      */
     public void open() {
-        page.navigate("/");
         page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Fleet").setExact(true)).click();
     }
 

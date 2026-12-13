@@ -32,14 +32,14 @@ public class OrdersPage {
     }
 
     /**
-     * Opens the order and returns once its page has asked for live status changes (US08). A change made before
-     * that would never reach the page. The server sends nothing on that stream, headers included, until the first
-     * event, so the request is the last thing a test can observe: the server registers the subscription moments
-     * after it, and a back-door call made by the test arrives later than that in practice.
+     * Opens the order and returns once its page is subscribed to live status changes (US08); a change made before
+     * that would never reach the page. The server registers the subscription and then answers with the order's
+     * current status as the stream's first event, so once that answer arrives, any later change is sent to the page.
      */
     public void openOrderWithLiveUpdates(String trackingCode) {
-        page.waitForRequest(
-                request -> request.url().contains("/api/parcels/") && request.url().endsWith("/events"),
+        page.waitForResponse(
+                response -> response.url().contains("/api/parcels/") && response.url().endsWith("/events")
+                        && response.ok(),
                 () -> openOrder(trackingCode));
     }
 }

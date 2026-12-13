@@ -14,8 +14,10 @@ public class PlatformPage {
         this.page = page;
     }
 
-    public void onboard(String hospital, String adminName, String adminEmail, String password) {
+    /** Leaves the pickup coordinates out, so the server locates the pharmacy itself. */
+    public void onboard(String hospital, String pharmacy, String adminName, String adminEmail, String password) {
         page.getByLabel("Hospital name").fill(hospital);
+        page.getByLabel("Pickup point (pharmacy)").fill(pharmacy);
         page.getByLabel("System Admin name").fill(adminName);
         page.getByLabel("System Admin email").fill(adminEmail);
         page.getByLabel("Initial password").fill(password);

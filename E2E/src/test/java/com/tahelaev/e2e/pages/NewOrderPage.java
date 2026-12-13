@@ -38,8 +38,18 @@ public class NewOrderPage {
         return page.getByLabel("Destination");
     }
 
+    /**
+     * Types the destination and leaves the field: the page only prices a destination once the field loses focus,
+     * since the server geocodes it (BR7) and Nominatim's policy forbids a lookup per keystroke.
+     */
     public void deliverTo(String destination) {
         destination().fill(destination);
+        destination().blur();
+    }
+
+    /** The hospital's pickup point, shown read-only: the patient cannot choose it (US06). */
+    public Locator pickupPoint() {
+        return page.getByTestId("pickup-point");
     }
 
     public Locator confirmButton() {

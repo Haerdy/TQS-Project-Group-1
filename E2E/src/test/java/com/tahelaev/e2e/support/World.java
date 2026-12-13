@@ -11,11 +11,19 @@ import io.cucumber.java.Before;
 import io.cucumber.java.BeforeAll;
 import io.cucumber.java.Scenario;
 
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
 /**
  * Browser lifecycle for the Cucumber run. @UsePlaywright is a JUnit Jupiter extension and Cucumber calls the
  * steps, not Jupiter (Lab 5), so the hooks do the same job: one browser for the run, and a new BrowserContext
  * per scenario so that no cookies or local storage (the signed-in persona) leak between scenarios.
  * Step classes reach the page through the static accessors: Cucumber creates them anew for every scenario.
+ * <p>
+ * Every order takes a robot as soon as it is placed (US09), so the hooks also give back what a scenario used: the
+ * demo patients' orders that were not open before the scenario are finished after it, which frees their robots.
  */
 public final class World {
 
@@ -24,6 +32,10 @@ public final class World {
     private static BackDoor backDoor;
     private static BrowserContext context;
     private static Page page;
+
+    /** The patients whose orders the scenarios place, and their orders that were already open (the seed's). */
+    private static final List<Persona> PATIENTS = List.of(Persona.MARIA_SILVA, Persona.ANA_PEREIRA);
+    private final Map<Persona, Set<Long>> openBefore = new EnumMap<>(Persona.class);
 
     @BeforeAll
     public static void launchBrowser() {
@@ -41,13 +53,24 @@ public final class World {
         }
     }
 
-    @Before
+    @Before(order = 0)
+    public void rememberOpenOrders() {
+        PATIENTS.forEach(patient -> openBefore.put(patient, backDoor.openOrders(patient).keySet()));
+    }
+
+    /** Runs after the page is closed (Cucumber runs @After hooks from the highest order down). */
+    @After(order = 0)
+    public void finishTheScenariosOrders() {
+        openBefore.forEach(backDoor::finishOpenOrders);
+    }
+
+    @Before(order = 1)
     public void openPage() {
         context = browser.newContext(new Browser.NewContextOptions().setBaseURL(E2eConfig.BASE_URL));
         page = context.newPage();
     }
 
-    @After
+    @After(order = 1)
     public void closePage(Scenario scenario) {
         if (scenario.isFailed() && page != null) {
             scenario.attach(page.screenshot(new Page.ScreenshotOptions().setFullPage(true)), "image/png",

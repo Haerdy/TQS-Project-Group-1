@@ -42,7 +42,7 @@ public class LiveFleetSteps {
     @Given("one of my hospital's robots is on its way with an order")
     public void oneOfMyRobotsIsOnItsWay() {
         JsonObject order = World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 1));
-        String robotId = World.backDoor().dispatch(order).get("robotId").getAsString();
+        String robotId = World.backDoor().assigned(order).get("robotId").getAsString();
         JsonObject robot = World.backDoor().robot(MY_HOSPITAL, robotId);
         assertEquals("EN_ROUTE", robot.get("status").getAsString(), "precondition: the robot is on its way");
         robotName = robot.get("name").getAsString();

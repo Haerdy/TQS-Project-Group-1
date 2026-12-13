@@ -36,6 +36,14 @@ public class OrderPage {
         return page.getByRole(AriaRole.STATUS).filter(new Locator.FilterOptions().setHasText("This order is"));
     }
 
+    /**
+     * What the details list says under "Robot": the start of the robot's id, or "Waiting for a robot". A
+     * description list gives its values no accessible name, so the value is found next to its term.
+     */
+    public Locator robot() {
+        return page.locator("dt:text-is('Robot') + dd");
+    }
+
     public Locator cancelButton() {
         return page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Cancel order"));
     }

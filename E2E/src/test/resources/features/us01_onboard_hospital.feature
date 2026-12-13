@@ -8,5 +8,5 @@ Feature: Onboard a hospital in the web app
   Scenario: Onboard a hospital whose System Admin can then sign in
     Given I am signed in as "Platform Admin"
     When I onboard a new hospital with its first System Admin
-    Then I am told the hospital was created and it is listed with its admin's email
+    Then I am told the hospital was created and it is listed with its admin's email and pickup point
     And its System Admin can sign in and finds an empty fleet

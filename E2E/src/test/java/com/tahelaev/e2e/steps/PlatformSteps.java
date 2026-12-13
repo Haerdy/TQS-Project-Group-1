@@ -19,6 +19,7 @@ import java.util.UUID;
 import java.util.regex.Pattern;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,20 +36,24 @@ public class PlatformSteps {
     private final String hospital = "E2E Hospital " + suffix;
     private final String adminEmail = "e2e-admin-" + suffix + "@example.test";
     private final String adminPassword = "e2e-" + suffix;
+    private final String pharmacy = "E2E Pharmacy " + suffix;
     private YearMonth month;
 
     @When("I onboard a new hospital with its first System Admin")
     public void iOnboardANewHospital() {
-        platform.onboard(hospital, "E2E Admin " + suffix, adminEmail, adminPassword);
+        platform.onboard(hospital, pharmacy, "E2E Admin " + suffix, adminEmail, adminPassword);
     }
 
-    @Then("I am told the hospital was created and it is listed with its admin's email")
+    @Then("I am told the hospital was created and it is listed with its admin's email and pickup point")
     public void theHospitalIsListed() {
         assertThat(platform.notice("\"" + hospital + "\" created.")).isVisible();
         assertThat(platform.hospital(hospital)).containsText(adminEmail);
+        assertThat(platform.hospital(hospital)).containsText("Pickup: " + pharmacy);
         JsonObject stored = World.backDoor().hospitalNamed(hospital);
         assertNotNull(stored, hospital + " was not stored");
-        assertEquals(adminEmail, stored.get("systemAdminEmail").getAsString(), "first System Admin");
+        assertAll(
+                () -> assertEquals(adminEmail, stored.get("systemAdminEmail").getAsString(), "first System Admin"),
+                () -> assertEquals(pharmacy, stored.get("pickupAddress").getAsString(), "pickup point"));
     }
 
     /** The new admin's own fleet: empty, since nothing was registered in the new hospital yet. */
@@ -65,7 +70,7 @@ public class PlatformSteps {
     @Given("Hospital Aveiro delivered an order this month")
     public void hospitalAveiroDeliveredAnOrder() {
         JsonObject order = World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 2));
-        order = World.backDoor().dispatch(order);
+        order = World.backDoor().assigned(order);
         World.backDoor().changeStatus(order, "IN_TRANSIT");
         World.backDoor().changeStatus(order, "DELIVERED");
     }
