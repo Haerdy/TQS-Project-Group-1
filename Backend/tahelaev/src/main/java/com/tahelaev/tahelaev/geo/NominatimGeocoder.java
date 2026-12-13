@@ -58,9 +58,8 @@ public class NominatimGeocoder implements Geocoder {
             return Optional.empty();
         }
         String key = address.trim().replaceAll("\\s+", " ").toLowerCase(Locale.ROOT);
-        Optional<Location> cached = cache.get(key);
-        if (cached != null) {
-            return cached;
+        if (cache.containsKey(key)) {
+            return cache.get(key);
         }
         Optional<Location> found = lookUp(address.trim());
         cache.put(key, found);

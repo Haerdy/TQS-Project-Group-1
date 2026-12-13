@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import com.jayway.jsonpath.JsonPath;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
@@ -108,8 +109,8 @@ class GeocodedOrderIntegrationTest {
                 .andExpect(jsonPath("$.deliveryCost.distanceKm").value(1.2))
                 .andReturn().getResponse().getContentAsString();
 
-        Long id = Long.valueOf(body.replaceAll("(?s).*\"id\"\\s*:\\s*(\\d+).*", "$1"));
-        Parcel order = parcelRepository.findById(id).orElseThrow();
+        Number id = JsonPath.read(body, "$.id");
+        Parcel order = parcelRepository.findById(id.longValue()).orElseThrow();
         assertThat(order.getDeliveryLocation()).isEqualTo(FLORES_LOCATION);
         assertThat(order.getPickupLocation()).isEqualTo(new Location(40.6340, -8.6560));
     }
