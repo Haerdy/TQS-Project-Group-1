@@ -60,7 +60,8 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
   the route it prices (BR7). In the test stack it asks `geocoder-stub/` instead, an nginx with fixed answers, so a
   run sends no automated traffic to the public service and always measures the same routes: an address naming
   Coimbra is near Hospital Coimbra, one naming Porto is outside the delivery area, one naming Nowhere is not
-  found, and any other is near Hospital Aveiro.
+  found, one naming Lourenço Peixinho is a little further from Hospital Aveiro than any other address, which lands
+  near it.
 - **Isolation.** Every scenario gets a new browser context (no signed-in persona or local storage carried over)
   and creates its own orders, identified by their tracking codes, so scenarios do not depend on their order.
   An order takes a robot as soon as it is placed (US09), so after every scenario `World` cancels (or delivers)

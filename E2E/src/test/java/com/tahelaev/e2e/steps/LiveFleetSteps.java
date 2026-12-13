@@ -30,6 +30,7 @@ public class LiveFleetSteps {
     private final FleetPage fleet = new FleetPage(World.page());
 
     private String robotName;
+    private JsonObject order;
 
     @Given("an active robot of my hospital reports a battery of {int} %")
     public void anActiveRobotReportsABatteryOf(int battery) {
@@ -41,11 +42,19 @@ public class LiveFleetSteps {
 
     @Given("one of my hospital's robots is on its way with an order")
     public void oneOfMyRobotsIsOnItsWay() {
-        JsonObject order = World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 1));
-        String robotId = World.backDoor().assigned(order).get("robotId").getAsString();
+        order = World.backDoor().assigned(
+                World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 1)));
+        String robotId = order.get("robotId").getAsString();
         JsonObject robot = World.backDoor().robot(MY_HOSPITAL, robotId);
         assertEquals("EN_ROUTE", robot.get("status").getAsString(), "precondition: the robot is on its way");
         robotName = robot.get("name").getAsString();
+    }
+
+    /** As the robot (or the simulator) reports it: picked up at the pharmacy, then handed over. */
+    @When("it delivers the order")
+    public void itDeliversTheOrder() {
+        World.backDoor().changeStatus(order, "IN_TRANSIT");
+        World.backDoor().changeStatus(order, "DELIVERED");
     }
 
     @When("I open the alerts")
@@ -94,6 +103,18 @@ public class LiveFleetSteps {
         assertThat(fleet.row(robotName)).containsText("Paused");
         assertThat(fleet.button(robotName, "Resume")).isVisible();
         assertEquals("PAUSED", World.backDoor().robotNamed(MY_HOSPITAL, robotName).get("status").getAsString());
+    }
+
+    /** US09 / BR11: a robot that delivered its order is offered to the next one. */
+    @Then("the fleet shows it idle again, carrying no order")
+    public void theFleetShowsItIdleAgain() {
+        fleet.open();
+        assertThat(fleet.row(robotName)).containsText("Idle");
+        JsonObject robot = World.backDoor().robotNamed(MY_HOSPITAL, robotName);
+        assertAll(
+                () -> assertEquals("IDLE", robot.get("status").getAsString(), "robot status"),
+                () -> assertTrue(robot.get("currentParcelId") == null || robot.get("currentParcelId").isJsonNull(),
+                        "robot still carries order " + robot.get("currentParcelId")));
     }
 
     @Then("the fleet shows it on its way again")

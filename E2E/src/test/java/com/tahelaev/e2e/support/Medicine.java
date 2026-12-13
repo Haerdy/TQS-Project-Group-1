@@ -7,6 +7,8 @@ public enum Medicine {
 
     PARACETAMOL("Paracetamol 500 mg (20 comp)"),
     IBUPROFENO("Ibuprofeno 400 mg (20 comp)"),
+    /** The heaviest line in the catalogue: 0.52 kg. */
+    SORO("Soro Fisiológico 0.9% 500ml"),
     /** Temperature-sensitive: only a refrigerated robot may carry it (BR4). */
     INSULINA_GLARGINA("Insulina Glargina 100 UI/ml");
 

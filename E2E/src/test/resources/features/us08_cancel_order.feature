@@ -29,3 +29,4 @@ Feature: Cancel my order in the web app
     When the robot picks the order up
     Then within 5 seconds the page shows the order in transit, with the time it was picked up
     And the page no longer offers to cancel the order
+    And cancelling it anyway is refused with "Already picked up — contact the hospital"

@@ -50,14 +50,6 @@ public final class BackDoor {
      * body, as a tampered client would (BR10). Returns the order as stored.
      */
     public JsonObject createOrderNaming(Persona caller, Persona patient, Map<Medicine, Integer> cart) {
-        JsonArray items = new JsonArray();
-        cart.forEach((medicine, quantity) -> {
-            // Only which medicine and how many: the server prices, weighs and classifies it (US07, BR4).
-            JsonObject item = new JsonObject();
-            item.addProperty("name", medicine.displayName);
-            item.addProperty("quantity", quantity);
-            items.add(item);
-        });
         JsonObject order = new JsonObject();
         order.addProperty("endUserId", patient.id);
         order.addProperty("fleetId", patient.hospital.fleetId);
@@ -65,10 +57,37 @@ public final class BackDoor {
         // hospital's patient may live outside its delivery area.
         order.addProperty("deliveryAddress", caller.address);
         order.addProperty("isUrgent", false);
-        order.add("items", items);
+        order.add("items", lines(cart));
 
         return json(as(caller).post("/api/parcels",
                 RequestOptions.create().setHeader("Content-Type", JSON).setData(order.toString())), 201);
+    }
+
+    /** The price the server quotes the patient for that cart delivered to that address (US07). */
+    public JsonObject priceQuote(Persona patient, Map<Medicine, Integer> cart, String deliveryAddress) {
+        JsonObject request = new JsonObject();
+        request.addProperty("fleetId", patient.hospital.fleetId);
+        request.addProperty("deliveryAddress", deliveryAddress);
+        request.add("items", lines(cart));
+        return json(as(patient).post("/api/pricing/preview",
+                RequestOptions.create().setHeader("Content-Type", JSON).setData(request.toString())), 200);
+    }
+
+    /** Asks to cancel the order as its owner, and returns the answer whatever it is (BR5). */
+    public APIResponse tryToCancel(Persona owner, JsonObject order) {
+        return as(owner).post("/api/parcels/" + order.get("id").getAsLong() + "/cancel");
+    }
+
+    /** Only which medicine and how many: the server prices, weighs and classifies it (US07, BR3, BR4). */
+    private static JsonArray lines(Map<Medicine, Integer> cart) {
+        JsonArray items = new JsonArray();
+        cart.forEach((medicine, quantity) -> {
+            JsonObject item = new JsonObject();
+            item.addProperty("name", medicine.displayName);
+            item.addProperty("quantity", quantity);
+            items.add(item);
+        });
+        return items;
     }
 
     /** The patient's order with that tracking code, as she sees it. */

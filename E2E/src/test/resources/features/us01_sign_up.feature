@@ -12,7 +12,7 @@ Feature: A patient who signed up uses the web app
     And the destination is already my address "Rua Nova 5, Aveiro"
 
   @US01 @US02
-  Scenario: A new patient cannot sign in with someone else's password
+  Scenario: The demo accounts' password does not open a new patient's account
     Given a visitor signed up as a patient of "Hospital Aveiro" living at "Rua Nova 5, Aveiro"
     When they sign in with their email and the password "password"
     Then I am told "Invalid email or password" and stay on the sign-in form

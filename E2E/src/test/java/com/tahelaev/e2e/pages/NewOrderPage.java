@@ -34,6 +34,32 @@ public class NewOrderPage {
         }
     }
 
+    public void remove(int quantity, Medicine medicine) {
+        Locator remove = page.getByRole(AriaRole.BUTTON,
+                new Page.GetByRoleOptions().setName("Remove " + medicine.displayName).setExact(true));
+        for (int i = 0; i < quantity; i++) {
+            remove.click();
+        }
+    }
+
+    /** Shown under the destination once it is priced, e.g. "Route from the pharmacy: 1.9 km". */
+    public Locator routeDistance() {
+        return page.getByText("Route from the pharmacy:");
+    }
+
+    /**
+     * A line of the price preview: "Medicines", "Transport", "Hospital fee", "Platform fee" or "Total". Matched at
+     * the start of the line, so a medicine whose name contains one of these words is not taken for it.
+     */
+    public Locator priceLine(String label) {
+        return page.getByRole(AriaRole.LISTITEM).filter(new Locator.FilterOptions()
+                .setHasText(Pattern.compile("^" + label)));
+    }
+
+    public void markUrgent() {
+        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Urgent").setExact(true)).click();
+    }
+
     public Locator destination() {
         return page.getByLabel("Destination");
     }

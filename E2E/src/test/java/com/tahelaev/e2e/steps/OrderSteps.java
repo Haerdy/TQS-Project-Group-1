@@ -2,10 +2,13 @@ package com.tahelaev.e2e.steps;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.microsoft.playwright.Locator;
+import com.microsoft.playwright.Page;
 import com.tahelaev.e2e.pages.NewOrderPage;
 import com.tahelaev.e2e.pages.OrderPage;
 import com.tahelaev.e2e.pages.OrdersPage;
 import com.tahelaev.e2e.support.BackDoor;
+import com.tahelaev.e2e.support.Euro;
 import com.tahelaev.e2e.support.Medicine;
 import com.tahelaev.e2e.support.Persona;
 import com.tahelaev.e2e.support.World;
@@ -13,12 +16,15 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Glue for features/us06_place_order.feature and features/us08_my_orders.feature. */
@@ -31,6 +37,8 @@ public class OrderSteps {
     private final Map<Medicine, Integer> cart = new HashMap<>();
     private double previewedTotal;
     private String destination;
+    private String priorRoute;
+    private Set<Long> openBeforeConfirming;
     private String trackingCode;
     private String pickupCode;
     /** An order arranged through the back door, by persona name. */
@@ -65,10 +73,48 @@ public class OrderSteps {
         iAddToMyCart(secondQuantity, second);
     }
 
+    /**
+     * With medicines in the cart, the destination already filled in (the patient's address) is being priced: wait
+     * for that price first, so that a later step can tell it from the new destination's.
+     */
     @When("I have it delivered to {string}")
     public void iHaveItDeliveredTo(String address) {
+        if (!cart.isEmpty()) {
+            assertThat(newOrder.routeDistance()).isVisible();
+            priorRoute = newOrder.routeDistance().innerText();
+        }
         destination = address;
         newOrder.deliverTo(address);
+    }
+
+    /**
+     * The page prices a destination only once the field loses focus, so the price on the confirm button may still
+     * be the previous destination's for a moment: wait for the route to the new one first (US07, BR7).
+     */
+    @When("the price is worked out for that destination")
+    public void thePriceIsWorkedOutForThatDestination() {
+        assertNotNull(priorRoute, "precondition: a destination was priced before this one");
+        assertThat(newOrder.routeDistance()).not().hasText(priorRoute);
+    }
+
+    @When("I remove {int} {string} from my cart")
+    public void iRemoveFromMyCart(int quantity, String medicine) {
+        Medicine m = Medicine.named(medicine);
+        newOrder.remove(quantity, m);
+        cart.merge(m, -quantity, Integer::sum);
+        cart.values().removeIf(q -> q <= 0);
+    }
+
+    @When("I mark the order as urgent")
+    public void iMarkTheOrderAsUrgent() {
+        newOrder.markUrgent();
+    }
+
+    /** Remembers the patient's open orders, so that a refused order can be shown not to have been stored. */
+    @When("I confirm the order")
+    public void iConfirmTheOrder() {
+        openBeforeConfirming = World.backDoor().openOrders(Persona.MARIA_SILVA).keySet();
+        newOrder.confirm();
     }
 
     /** The form starts from the address the patient registered with (US06), which the session carries (US02). */
@@ -94,6 +140,11 @@ public class OrderSteps {
         orders.open();
     }
 
+    @When("I open my hospital's orders")
+    public void iOpenMyHospitalsOrders() {
+        orders.openHospitalOrders();
+    }
+
     @When("I open {string}'s order from my orders")
     public void iOpenTheOrderFromMyOrders(String persona) {
         orders.open();
@@ -111,6 +162,47 @@ public class OrderSteps {
     @Then("I am told {string}")
     public void iAmTold(String message) {
         assertThat(World.page().getByText(message)).isVisible();
+    }
+
+    /**
+     * US07: the preview shows each part of the price the server quotes for the cart as it is now, and the parts add
+     * up to the total.
+     */
+    @Then("the price preview itemizes what the server quotes for my cart")
+    public void thePricePreviewItemizesTheQuote() {
+        String address = destination != null ? destination : Persona.MARIA_SILVA.address;
+        JsonObject quote = World.backDoor().priceQuote(Persona.MARIA_SILVA, cart, address);
+        double medicines = quote.get("medicinesTotal").getAsDouble();
+        double transport = quote.get("transportCost").getAsDouble();
+        double hospitalFee = quote.get("hospitalFee").getAsDouble();
+        double platformFee = quote.get("platformFee").getAsDouble();
+        double total = quote.get("total").getAsDouble();
+
+        assertThat(newOrder.priceLine("Total")).containsText(Euro.amount(total));
+        assertThat(newOrder.priceLine("Medicines")).containsText(Euro.amount(medicines));
+        assertThat(newOrder.priceLine("Transport")).containsText(Euro.amount(transport));
+        assertThat(newOrder.priceLine("Transport"))
+                .containsText(BigDecimal.valueOf(quote.get("distanceKm").getAsDouble()).stripTrailingZeros()
+                        .toPlainString() + " km");
+        assertThat(newOrder.priceLine("Hospital fee")).containsText(Euro.amount(hospitalFee));
+        assertThat(newOrder.priceLine("Platform fee")).containsText(Euro.amount(platformFee));
+        assertEquals(total, medicines + transport + hospitalFee + platformFee, 0.011, "the parts add up to the total");
+    }
+
+    /** BR3 is checked when the order is placed: nothing is stored for a refused order. */
+    @Then("no order was placed")
+    public void noOrderWasPlaced() {
+        assertEquals(openBeforeConfirming, World.backDoor().openOrders(Persona.MARIA_SILVA).keySet());
+    }
+
+    @Then("the order is marked urgent on its page, in my orders and where it is stored")
+    public void theOrderIsMarkedUrgent() {
+        assertThat(World.page().getByText("Urgent", new Page.GetByTextOptions().setExact(true))).isVisible();
+        orders.open();
+        assertThat(orders.row(trackingCode).getByText("Urgent", new Locator.GetByTextOptions().setExact(true)))
+                .isVisible();
+        assertTrue(World.backDoor().orderByTrackingCode(Persona.MARIA_SILVA, trackingCode).get("isUrgent")
+                .getAsBoolean(), "stored as urgent");
     }
 
     @Then("I see the confirmation with my tracking code and pickup code")

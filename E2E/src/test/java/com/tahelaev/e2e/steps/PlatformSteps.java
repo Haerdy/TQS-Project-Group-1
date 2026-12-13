@@ -6,6 +6,7 @@ import com.microsoft.playwright.options.AriaRole;
 import com.tahelaev.e2e.pages.PlatformPage;
 import com.tahelaev.e2e.pages.SignInPage;
 import com.tahelaev.e2e.support.Medicine;
+import com.tahelaev.e2e.support.Euro;
 import com.tahelaev.e2e.support.Persona;
 import com.tahelaev.e2e.support.World;
 import io.cucumber.java.en.Given;
@@ -13,10 +14,8 @@ import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
 import java.time.YearMonth;
-import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -89,18 +88,9 @@ public class PlatformSteps {
                 month.getMonthValue());
         assertTrue(report.get("totalAmount").getAsDouble() > 0, "precondition: a report with something in it");
         assertThat(platform.figure("robots used")).containsText(String.valueOf(report.get("robotsUsed").getAsInt()));
-        assertThat(platform.figure("robot fees")).containsText(euro(report.get("robotFees").getAsDouble()));
+        assertThat(platform.figure("robot fees")).containsText(Euro.amount(report.get("robotFees").getAsDouble()));
         assertThat(platform.figure("platform % revenue"))
-                .containsText(euro(report.get("platformPercentageRevenue").getAsDouble()));
-        assertThat(platform.figure("total")).containsText(euro(report.get("totalAmount").getAsDouble()));
-    }
-
-    /**
-     * How the page writes an amount (pt-PT): "1234,50 €", with a no-break space before the sign. The pattern runs
-     * in the browser, as a JavaScript regex: it holds only digits and a comma, so it needs no quoting.
-     */
-    private static Pattern euro(double amount) {
-        String digits = String.format(Locale.ROOT, "%.2f", amount).replace('.', ',');
-        return Pattern.compile("(^|\\D)" + digits + "[\\s\\u00A0]€");
+                .containsText(Euro.amount(report.get("platformPercentageRevenue").getAsDouble()));
+        assertThat(platform.figure("total")).containsText(Euro.amount(report.get("totalAmount").getAsDouble()));
     }
 }

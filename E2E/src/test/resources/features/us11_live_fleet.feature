@@ -22,3 +22,10 @@ Feature: Watch the fleet and act on alerts in the web app
     Then the fleet shows it as paused, with a way to resume it
     When I resume it
     Then the fleet shows it on its way again
+
+  @US11 @BR10
+  Scenario: My hospital's orders are listed, and no other hospital's
+    Given "Maria Silva" has an order with 1 "Paracetamol 500 mg (20 comp)"
+    And "Ana Pereira" has an order with 1 "Paracetamol 500 mg (20 comp)"
+    When I open my hospital's orders
+    Then I see "Maria Silva"'s order but not "Ana Pereira"'s

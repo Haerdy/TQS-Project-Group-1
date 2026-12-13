@@ -4,7 +4,7 @@ import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.options.AriaRole;
 
-/** "My orders": the patient's own orders, newest first (US08). */
+/** "My orders": the patient's own orders, newest first (US08); and the System Admin's "Orders" (US11). */
 public class OrdersPage {
 
     private final Page page;
@@ -15,6 +15,11 @@ public class OrdersPage {
 
     public void open() {
         page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("My orders")).click();
+    }
+
+    /** A System Admin's "Orders": every order of the admin's hospital (US11). */
+    public void openHospitalOrders() {
+        page.getByRole(AriaRole.BUTTON, new Page.GetByRoleOptions().setName("Orders").setExact(true)).click();
     }
 
     /** Opens an order by typing its tracking code into the "Track" form above the list. */

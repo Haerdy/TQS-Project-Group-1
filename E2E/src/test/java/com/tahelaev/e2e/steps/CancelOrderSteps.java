@@ -1,6 +1,7 @@
 package com.tahelaev.e2e.steps;
 
 import com.google.gson.JsonObject;
+import com.microsoft.playwright.APIResponse;
 import com.microsoft.playwright.assertions.LocatorAssertions;
 import com.tahelaev.e2e.pages.OrderPage;
 import com.tahelaev.e2e.pages.OrdersPage;
@@ -18,6 +19,7 @@ import java.util.regex.Pattern;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Glue for features/us08_cancel_order.feature. The signed-in patient is Maria Silva (see the Background). */
@@ -104,6 +106,17 @@ public class CancelOrderSteps {
     public void withinSecondsThePageShowsInTransit(int seconds) {
         assertThat(orderPage.timelineStep("In transit")).containsText(TIMESTAMP,
                 new LocatorAssertions.ContainsTextOptions().setTimeout(seconds * 1000.0));
+    }
+
+    /** BR5 holds on the server too, not only in the page: a cancellation sent anyway is refused and changes nothing. */
+    @Then("cancelling it anyway is refused with {string}")
+    public void cancellingItAnywayIsRefused(String message) {
+        APIResponse answer = World.backDoor().tryToCancel(ME, order);
+        assertAll(
+                () -> assertFalse(answer.ok(), "the cancellation was accepted: " + answer.status()),
+                () -> assertTrue(answer.text().contains(message), "answer: " + answer.text()),
+                () -> assertEquals("IN_TRANSIT", World.backDoor().order(ME, order).get("status").getAsString(),
+                        "status after the refused cancellation"));
     }
 
     @Then("the page no longer offers to cancel the order")
