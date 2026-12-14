@@ -1,6 +1,6 @@
 import http from 'k6/http';
 
-export const BASE_URL = __ENV.BASE_URL || 'http://deti-tqs-18:8080';
+export const BASE_URL = __ENV.BASE_URL || 'http://deti-tqs-18:18080';
 export const FLEET_ID = __ENV.FLEET_ID || '22222222-2222-2222-2222-222222222222';
 export const PARCEL_ID = __ENV.PARCEL_ID || '4';
 export const EMAIL = __ENV.EMAIL || 'sysadmin2@email.com';

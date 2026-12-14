@@ -12,7 +12,7 @@ Run an individual check from the repository root, for example:
 k6 run performance/k6-pipeline/slo1-order-detail.js
 ```
 
-The order-detail, robot-list, and alert checks passed against the configured deployment. Run these three in a POSIX build step (the first failing SLO stops the step):
+On pushes to `dev`, the GitHub Actions workflow runs these three checks against `http://deti-tqs-18:18080` after deployment. The check runs on a self-hosted runner so it can reach the dev environment, and any failed check makes the workflow fail. The order-detail, robot-list, and alert checks can also be run manually from the repository root (the first failing SLO stops the step):
 
 ```sh
 for script in performance/k6-pipeline/slo1-order-detail.js performance/k6-pipeline/slo3-robot-list.js performance/k6-pipeline/slo5-fleet-alerts.js; do
