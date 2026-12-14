@@ -30,6 +30,9 @@ CREATE TABLE IF NOT EXISTS system_admins (
 CREATE TABLE IF NOT EXISTS fleets (
     id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
     fleet_name VARCHAR(255) NOT NULL UNIQUE,
+    pickup_address VARCHAR(255),
+    pickup_latitude DOUBLE PRECISION,
+    pickup_longitude DOUBLE PRECISION,
     no_of_robots INTEGER NOT NULL DEFAULT 0,
     no_of_active_robots INTEGER NOT NULL DEFAULT 0,
     system_admin_id UUID REFERENCES system_admins(id),
@@ -115,6 +118,10 @@ CREATE TABLE IF NOT EXISTS parcels (
     pickup_deadline TIMESTAMP WITHOUT TIME ZONE,
     eta TIMESTAMP WITHOUT TIME ZONE,
     pickup_address VARCHAR(255) NOT NULL,
+    pickup_latitude DOUBLE PRECISION,
+    pickup_longitude DOUBLE PRECISION,
+    delivery_latitude DOUBLE PRECISION,
+    delivery_longitude DOUBLE PRECISION,
     is_urgent BOOLEAN NOT NULL DEFAULT FALSE,
     failure_reason VARCHAR(255),
     distance_km REAL,
@@ -124,7 +131,7 @@ CREATE TABLE IF NOT EXISTS parcels (
     hospital_percent REAL,
     hospital_fee_amount REAL,
     platform_percent REAL,
-    platform_robot_monthly_fee REAL,
+    platform_robot_monthly_fee REAL NOT NULL,
     platform_fee_amount REAL,
     total_amount REAL,
     end_user_id UUID REFERENCES end_users(id),
@@ -147,6 +154,18 @@ CREATE TABLE IF NOT EXISTS parcel_status_changes (
     changed_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_parcel_status_changes_parcel ON parcel_status_changes (parcel_id, changed_at);
+
+-- Medicine catalogue: the only source of item prices, weights and cold-chain needs (US07, BR7).
+-- Rows are inserted by the backend on start-up (MedicineCatalogueSeeder) when the table is empty.
+CREATE TABLE IF NOT EXISTS medicines (
+    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+    name VARCHAR(255) NOT NULL UNIQUE,
+    value REAL NOT NULL,
+    iva REAL NOT NULL,
+    weight REAL NOT NULL,
+    is_temp_sensitive BOOLEAN NOT NULL,
+    temp REAL
+);
 
 -- Items table
 CREATE TABLE IF NOT EXISTS items (
@@ -229,10 +248,10 @@ VALUES
 ON CONFLICT (id) DO NOTHING;
 
 -- C. Insert Fleets
-INSERT INTO fleets (id, fleet_name, no_of_robots, no_of_active_robots, system_admin_id, platform_manager_id)
+INSERT INTO fleets (id, fleet_name, pickup_address, pickup_latitude, pickup_longitude, no_of_robots, no_of_active_robots, system_admin_id, platform_manager_id)
 VALUES 
-    ('11111111-1111-1111-1111-111111111111', 'Hospital Central de Aveiro', 5, 5, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
-    ('22222222-2222-2222-2222-222222222222', 'Hospital Universitário de Coimbra', 5, 5, 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
+    ('11111111-1111-1111-1111-111111111111', 'Hospital Central de Aveiro', 'Farmácia Hospitalar Central Aveiro', 40.6340, -8.6560, 5, 5, 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'),
+    ('22222222-2222-2222-2222-222222222222', 'Hospital Universitário de Coimbra', 'Farmácia Geral HUC Coimbra', 40.2206, -8.4126, 5, 5, 'cccccccc-cccc-cccc-cccc-cccccccccccc', 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa')
 ON CONFLICT (id) DO NOTHING;
 
 -- D. Insert Instance Price Policies for Fleets
@@ -336,35 +355,35 @@ INSERT INTO parcels (
     id, tracking_code, pickup_code, size, weight, needs_refrigeration, storage_temperature,
     delivery_address, status, created_at, pickup_deadline, pickup_address, is_urgent,
     distance_km, applied_km_rate, parcel_items_total, transport_cost, hospital_percent,
-    hospital_fee_amount, platform_percent, platform_fee_amount, total_amount,
+    hospital_fee_amount, platform_percent, platform_robot_monthly_fee, platform_fee_amount, total_amount,
     end_user_id, robot_id, fleet_id
 ) VALUES 
     -- Parcel 1: Assigned to HCA-REF-01 (Fleet 1, Refrigerated)
     (
         1, 'TRK-AVEIRO-REF01', '4120', 'M', 0.35, TRUE, 4.0,
         'Rua da Boavista 12, Aveiro', 'ASSIGNED', NOW(), NOW() + INTERVAL '2 hours', 'Farmácia Hospitalar Central Aveiro', TRUE,
-        2.5, 2.00, 77.50, 5.00, 10.0, 7.75, 10.0, 8.25, 98.50,
+        2.5, 2.00, 77.50, 5.00, 10.0, 7.75, 70.0, 10.0, 8.25, 98.50,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee1', '10101010-0004-0000-0000-000000000004', '11111111-1111-1111-1111-111111111111'
     ),
     -- Parcel 2: Assigned to HCA-STD-01 (Fleet 1, Standard)
     (
         2, 'TRK-AVEIRO-STD01', '8954', 'S', 0.24, FALSE, NULL,
         'Avenida Doutor Lourenço Peixinho 145, Aveiro', 'ASSIGNED', NOW(), NOW() + INTERVAL '3 hours', 'Farmácia Hospitalar Central Aveiro', FALSE,
-        2.0, 1.50, 14.10, 3.00, 10.0, 1.41, 10.0, 1.71, 20.22,
+        2.0, 1.50, 14.10, 3.00, 10.0, 1.41, 50.0, 10.0, 1.71, 20.22,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee2', '10101010-0001-0000-0000-000000000001', '11111111-1111-1111-1111-111111111111'
     ),
     -- Parcel 3: Assigned to HUC-STD-01 (Fleet 2, Standard)
     (
         3, 'TRK-COIMBRA-STD01', '7231', 'L', 0.75, FALSE, NULL,
         'Rua de São Martinho 88, Coimbra', 'ASSIGNED', NOW(), NOW() + INTERVAL '4 hours', 'Farmácia Geral HUC Coimbra', FALSE,
-        3.0, 1.75, 8.74, 5.25, 10.0, 0.87, 10.0, 1.40, 16.26,
+        3.0, 1.75, 8.74, 5.25, 10.0, 0.87, 50.0, 10.0, 1.40, 16.26,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee3', '20202020-0001-0000-0000-000000000001', '22222222-2222-2222-2222-222222222222'
     ),
     -- Parcel 4: Assigned to HUC-REF-02 (Fleet 2, Refrigerated)
     (
         4, 'TRK-COIMBRA-REF01', '6619', 'XS', 0.15, TRUE, 4.0,
         'Praça da República 45, Coimbra', 'ASSIGNED', NOW(), NOW() + INTERVAL '1 hour', 'Farmácia Geral HUC Coimbra', TRUE,
-        1.8, 2.25, 44.80, 4.05, 10.0, 4.48, 10.0, 4.89, 58.22,
+        1.8, 2.25, 44.80, 4.05, 10.0, 4.48, 70.0, 10.0, 4.89, 58.22,
         'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeee4', '20202020-0005-0000-0000-000000000005', '22222222-2222-2222-2222-222222222222'
     )
 ON CONFLICT (id) DO NOTHING;

@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.controller;
 
+import com.tahelaev.tahelaev.CatalogueFixture;
+import com.tahelaev.tahelaev.repository.MedicineRepository;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
@@ -37,6 +39,9 @@ class PricingIntegrationTest {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MedicineRepository medicineRepository;
     @Autowired
     private PlatformManagerRepository platformManagerRepository;
     @Autowired
@@ -186,9 +191,11 @@ class PricingIntegrationTest {
                 """.formatted(fleetId, distanceKm, String.join(",", items));
     }
 
-    private static String item(String name, double value, boolean tempSensitive) {
+    /** Puts the medicine in the catalogue at this price and returns a cart line for it. */
+    private String item(String name, double value, boolean tempSensitive) {
+        CatalogueFixture.put(medicineRepository, name, value, 0.1, tempSensitive);
         return """
-                {"name": "%s", "value": %s, "iva": 0, "weight": 0.1, "isTempSensitive": %s}
-                """.formatted(name, value, tempSensitive);
+                {"name": "%s"}
+                """.formatted(name);
     }
 }

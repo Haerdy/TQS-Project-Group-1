@@ -49,6 +49,7 @@ class FleetControllerTest {
         String body = """
                 {
                   "fleetName": "Hospital Alfa",
+                  "pickupAddress": "Farmácia Alfa",
                   "systemAdminName": "Admin Alfa",
                   "systemAdminEmail": "admin@alfa.test",
                   "systemAdminPassword": "secret"
@@ -61,6 +62,24 @@ class FleetControllerTest {
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.id", is(fleetId.toString())))
                 .andExpect(jsonPath("$.fleetName", is("Hospital Alfa")));
+    }
+
+    @Test
+    void createFleet_withoutPickupAddress_isRejected() throws Exception {
+        String body = """
+                {
+                  "fleetName": "Hospital Alfa",
+                  "systemAdminName": "Admin Alfa",
+                  "systemAdminEmail": "admin@alfa.test",
+                  "systemAdminPassword": "secret"
+                }
+                """;
+
+        mockMvc.perform(post("/api/fleets")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(body))
+                .andExpect(status().isBadRequest());
+        verify(fleetService, org.mockito.Mockito.never()).createFleet(any(FleetCreateRequestDto.class));
     }
 
     @Test

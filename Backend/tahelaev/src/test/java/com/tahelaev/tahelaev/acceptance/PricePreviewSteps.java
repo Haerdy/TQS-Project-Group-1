@@ -1,5 +1,7 @@
 package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.CatalogueFixture;
+import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.domain.Item;
@@ -37,6 +39,9 @@ public class PricePreviewSteps {
 
     @Autowired
     private MockMvc mockMvc;
+
+    @Autowired
+    private MedicineRepository medicineRepository;
     @Autowired
     private PlatformManagerRepository platformManagerRepository;
     @Autowired
@@ -98,6 +103,38 @@ public class PricePreviewSteps {
         cart.add(item("Item worth " + first, first, false));
         cart.add(item("Item worth " + second, second, false));
         distanceKm = (float) km;
+    }
+
+    @Given("the catalogue sells {string} for {double} € and the route is {double} km")
+    public void theCatalogueSells(String name, double value, double km) {
+        CatalogueFixture.put(medicineRepository, name, value, 0.1, false);
+        distanceKm = (float) km;
+    }
+
+    /** A tampered client sends its own price and cold-chain flag; the server must ignore both. */
+    @When("I open the price preview claiming {string} costs {double} € and needs no refrigeration")
+    public void iOpenThePreviewWithATamperedPrice(String name, double value) throws Exception {
+        cart.add("""
+                {"name": "%s", "value": %s, "iva": 0, "weight": 0.001, "isTempSensitive": false}
+                """.formatted(name, value));
+        iOpenThePricePreview();
+    }
+
+    @When("I open the price preview for {string}")
+    public void iOpenThePreviewFor(String name) throws Exception {
+        cart.add("""
+                {"name": "%s"}
+                """.formatted(name));
+        distanceKm = 2f;
+        preview = mockMvc.perform(post("/api/pricing/preview")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(previewJson()));
+    }
+
+    @Then("the preview is rejected with {string}")
+    public void thePreviewIsRejectedWith(String message) throws Exception {
+        preview.andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value(message));
     }
 
     @When("I open the price preview")
@@ -182,9 +219,11 @@ public class PricePreviewSteps {
                 """.formatted(fleet.getId(), distanceKm, String.join(",", cart));
     }
 
-    private static String item(String name, double value, boolean tempSensitive) {
+    /** Puts the medicine in the catalogue at this price and returns a cart line for it. */
+    private String item(String name, double value, boolean tempSensitive) {
+        CatalogueFixture.put(medicineRepository, name, value, 0.1, tempSensitive);
         return """
-                {"name": "%s", "value": %s, "iva": 0, "weight": 0.1, "isTempSensitive": %s}
-                """.formatted(name, value, tempSensitive);
+                {"name": "%s"}
+                """.formatted(name);
     }
 }

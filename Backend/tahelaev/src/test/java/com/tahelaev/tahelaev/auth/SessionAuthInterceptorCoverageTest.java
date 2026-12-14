@@ -66,6 +66,9 @@ class SessionAuthInterceptorCoverageTest {
         check(interceptor, "POST", "/api/parcels/fleet/" + fleetId, system, false, 403);
         check(interceptor, "POST", "/api/parcels", unknownRole, false, 403);
         check(interceptor, "GET", "/api/parcels/1/events", platform, true, 200);
+        check(interceptor, "GET", "/api/medicines", endUser, true, 200);
+        check(interceptor, "GET", "/api/medicines", platform, true, 200);
+        check(interceptor, "POST", "/api/medicines", endUser, false, 403);
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Fleet;
+import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.dto.FleetCreateRequestDto;
 import com.tahelaev.tahelaev.dto.FleetDto;
@@ -42,7 +43,11 @@ public class FleetService {
                 : platformManagerRepository.findById(request.getPlatformManagerId()).orElse(null);
         SystemAdmin admin = SystemAdmin.builder().name(request.getSystemAdminName().trim()).email(email)
                 .password(passwordEncoder.encode(request.getSystemAdminPassword())).build();
-        Fleet fleet = Fleet.builder().fleetName(name).systemAdmin(admin).platformManager(platformManager).build();
+        Fleet fleet = Fleet.builder().fleetName(name)
+                .pickupAddress(request.getPickupAddress().trim())
+                .pickupLocation(request.getPickupLatitude() == null || request.getPickupLongitude() == null ? null
+                        : new Location(request.getPickupLatitude(), request.getPickupLongitude()))
+                .systemAdmin(admin).platformManager(platformManager).build();
         admin.setFleet(fleet);
         return toDto(fleetRepository.save(fleet));
     }
@@ -66,6 +71,9 @@ public class FleetService {
 
     public FleetDto toDto(Fleet fleet) {
         return FleetDto.builder().id(fleet.getId()).fleetName(fleet.getFleetName())
+                .pickupAddress(fleet.effectivePickupAddress())
+                .pickupLatitude(fleet.getPickupLocation() == null ? null : fleet.getPickupLocation().getLatitude())
+                .pickupLongitude(fleet.getPickupLocation() == null ? null : fleet.getPickupLocation().getLongitude())
                 .noOfRobots(fleet.getNoOfRobots())
                 .noOfActiveRobots(fleet.getNoOfActiveRobots())
                 .systemAdminId(fleet.getSystemAdmin() == null ? null : fleet.getSystemAdmin().getId())
