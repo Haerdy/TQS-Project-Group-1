@@ -88,7 +88,7 @@ jobs:
           env.XRAY_CLIENT_ID != '' &&
           env.XRAY_CLIENT_SECRET != '' &&
           hashFiles('Backend/tahelaev/target/TEST-junit-jupiter.xml') != ''
-        uses: mikepenz/xray-action@v3.3.1
+        uses: mikepenz/xray-action@v4.2.0
         with:
           username: ${{ secrets.XRAY_CLIENT_ID }}
           password: ${{ secrets.XRAY_CLIENT_SECRET }}
