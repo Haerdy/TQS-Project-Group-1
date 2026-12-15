@@ -148,14 +148,11 @@ public class ParcelController {
 
     @PostMapping("/{id}/dispatch")
     public ResponseEntity<ParcelDto> dispatchParcel(@PathVariable Long id) {
-        return ResponseEntity.ok(parcelService.toDto(dispatchService.dispatchParcelById(id)));
+        return ResponseEntity.ok(dispatchService.dispatchParcelByIdAndGetDto(id));
     }
 
     @PostMapping("/fleet/{fleetId}/dispatch-waiting")
     public ResponseEntity<List<ParcelDto>> dispatchWaitingOrders(@PathVariable UUID fleetId) {
-        List<ParcelDto> result = dispatchService.processWaitingOrders(fleetId).stream()
-                .map(parcelService::toDto)
-                .toList();
-        return ResponseEntity.ok(result);
+        return ResponseEntity.ok(dispatchService.processWaitingOrdersAndGetDtos(fleetId));
     }
 }
