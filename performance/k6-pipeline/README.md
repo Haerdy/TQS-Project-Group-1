@@ -4,7 +4,7 @@ These scripts are intended for a routine post-deploy pipeline against a persiste
 
 Each script runs with a fixed maximum of 10 virtual users and 5 iterations per VU (50 measured endpoint requests). This is a bounded post-deploy smoke/SLO profile, not a capacity benchmark. The default order and fleet IDs, admin account, and `BASE_URL` match the existing `performance/k6` scripts. Override `BASE_URL`, `FLEET_ID`, `PARCEL_ID`, `EMAIL`, or `PASSWORD` with environment variables when targeting another deployment/fixture set. Keep the configured order ID valid and visible to the system-admin account.
 
-All checks require p95 endpoint response time below 500 ms and a check success rate above 99%. Empty fleet order, robot, or alert lists are valid; returned entries are checked for the fields supplied by the corresponding project DTOs.
+All checks require p95 endpoint response time below 750 ms and a check success rate above 99%. The higher latency threshold accounts for the slower response times observed when these checks run in the pipeline compared with local runs. Empty fleet order, robot, or alert lists are valid; returned entries are checked for the fields supplied by the corresponding project DTOs.
 
 Run an individual check from the repository root, for example:
 

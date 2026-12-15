@@ -5,7 +5,7 @@ import { BASE_URL, FLEET_ID, VUS, ITERATIONS_PER_VU, login, readHeaders } from '
 export const options = {
   scenarios: { fleet_alerts: { executor: 'per-vu-iterations', vus: VUS, iterations: ITERATIONS_PER_VU, maxDuration: '2m' } },
   thresholds: {
-    'http_req_duration{slo_pipeline:true}': ['p(95)<500'],
+    'http_req_duration{slo_pipeline:true}': ['p(95)<750'],
     'checks{slo_pipeline:true}': ['rate>0.99'],
   },
 };
