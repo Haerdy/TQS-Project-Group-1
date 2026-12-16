@@ -1,13 +1,13 @@
 fleetId: "11111111-1111-1111-1111-111111111111"
 
 simulation:
-  emissionIntervalSeconds: 5
+  emissionIntervalSeconds: 2
   seed: 42
-  faultProbability: 0.01
+  faultProbability: 0.0
   drainPercentPerMinute: 1.5
-  chargePercentPerMinute: 1.0
-  tripProbability: 0.05
-  rideSpeedKmh: 18.0
+  chargePercentPerMinute: 120.0
+  tripProbability: 0.0
+  rideSpeedKmh: 72.0
 
 hubs:
   - id: "hub-hospital-central"

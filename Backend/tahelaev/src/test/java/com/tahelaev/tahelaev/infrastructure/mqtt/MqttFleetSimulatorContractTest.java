@@ -1,0 +1,165 @@
+package com.tahelaev.tahelaev.infrastructure.mqtt;
+
+import com.tahelaev.tahelaev.domain.Fleet;
+import com.tahelaev.tahelaev.domain.Location;
+import com.tahelaev.tahelaev.domain.Parcel;
+import com.tahelaev.tahelaev.domain.Standard;
+import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
+import com.tahelaev.tahelaev.enums.RobotLifecycle;
+import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.enums.Size;
+import com.tahelaev.tahelaev.repository.AlertRepository;
+import com.tahelaev.tahelaev.repository.FleetRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
+import com.tahelaev.tahelaev.repository.RobotRepository;
+import com.tahelaev.tahelaev.service.TelemetryIngestionService;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.Instant;
+import java.util.UUID;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+@SpringBootTest
+@Transactional
+class MqttFleetSimulatorContractTest {
+
+    @Autowired
+    private TelemetryIngestionService telemetryIngestionService;
+    @Autowired
+    private ObjectMapper objectMapper;
+    @Autowired
+    private FleetRepository fleetRepository;
+    @Autowired
+    private RobotRepository robotRepository;
+    @Autowired
+    private ParcelRepository parcelRepository;
+    @Autowired
+    private AlertRepository alertRepository;
+
+    private MqttFleetAdapter adapter;
+    private Fleet fleet;
+    private Standard robot;
+    private Parcel parcel;
+
+    @BeforeEach
+    void setUp() {
+        adapter = new MqttFleetAdapter(telemetryIngestionService, objectMapper);
+
+        fleet = fleetRepository.save(Fleet.builder()
+                .fleetName("Simulator Contract Fleet " + UUID.randomUUID())
+                .build());
+
+        robot = robotRepository.save(Standard.builder()
+                .name("SIM-R01")
+                .lifecycle(RobotLifecycle.ACTIVE)
+                .status(RobotStatus.EN_ROUTE)
+                .battery(90.0f)
+                .mileageKm(0.0f)
+                .maxSpeedKm(20.0f)
+                .maxWeight(10.0f)
+                .curWeight(2.0f)
+                .cargoSpaceLiters(25.0)
+                .location(new Location(40.6405, -8.6538))
+                .fleet(fleet)
+                .build());
+
+        parcel = parcelRepository.save(Parcel.builder()
+                .trackingCode("TL-SIM-" + UUID.randomUUID().toString().substring(0, 6))
+                .pickupCode("123456")
+                .size(Size.M)
+                .weight(2.0f)
+                .pickupAddress("Hub A")
+                .deliveryAddress("Hub B")
+                .status(ParcelStatus.ASSIGNED)
+                .fleet(fleet)
+                .robot(robot)
+                .build());
+
+        robot.setCurrentParcel(parcel);
+        robotRepository.save(robot);
+    }
+
+    @Test
+    void buildCommandPayload_matchesSimulatorIso8601UtcContract() {
+        String json = adapter.buildCommandPayload(fleet.getId(), robot.getId());
+        JsonNode root = objectMapper.readTree(json);
+
+        assertThat(root.path("schemaVersion").asString()).isEqualTo("1.0.0");
+        assertThat(root.path("type").asString()).isEqualTo("command");
+        assertThat(root.path("fleetId").asString()).isEqualTo(fleet.getId().toString());
+        assertThat(root.path("vehicleId").asString()).isEqualTo(robot.getId().toString());
+        assertThat(root.path("data").path("commandId").asString()).isNotBlank();
+
+        String expiresAt = root.path("data").path("expiresAt").asString();
+        assertThat(expiresAt).endsWith("Z");
+        assertThat(Instant.parse(expiresAt)).isAfter(Instant.now());
+    }
+
+    @Test
+    void telemetryEnvelopeFromSimulator_drivesParcelToDeliveredAndIncrementsMileage() {
+        // 1. Vehicle leaves hub (hubId = null) and moves ~1 km north
+        adapter.handleTelemetryMessage(telemetryJson(88.5, "unlocked", 40.6495, -8.6538, null, null, 20.0));
+
+        Parcel inTransit = parcelRepository.findById(parcel.getId()).orElseThrow();
+        Standard movingRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(inTransit.getStatus()).isEqualTo(ParcelStatus.IN_TRANSIT);
+        assertThat(movingRobot.getMileageKm()).isGreaterThan(0.9f);
+        assertThat(movingRobot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
+
+        // 2. Vehicle arrives at destination hub (hubId = "hub-b")
+        adapter.handleTelemetryMessage(telemetryJson(86.0, "locked", 40.6585, -8.6538, "hub-b", null, 0.0));
+
+        Parcel delivered = parcelRepository.findById(parcel.getId()).orElseThrow();
+        Standard arrivedRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(delivered.getStatus()).isEqualTo(ParcelStatus.DELIVERED);
+        assertThat(arrivedRobot.getCurrentParcel()).isNull();
+        assertThat(arrivedRobot.getStatus()).isEqualTo(RobotStatus.CHARGING);
+        assertThat(arrivedRobot.getMileageKm()).isGreaterThan(1.8f);
+    }
+
+    @Test
+    void faultEventEnvelopesFromSimulator_raiseAlertAndRecoverOnFaultCleared() {
+        adapter.handleEventMessage(eventJson("FAULT_RAISED", "WARNING", "BRAKE_WEAR"));
+
+        Standard faultedRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(faultedRobot.getStatus()).isEqualTo(RobotStatus.OFFLINE);
+        assertThat(alertRepository.findByFleetId(fleet.getId()))
+                .anyMatch(a -> a.getType() == AlertType.ROBOT_FAILURE);
+
+        adapter.handleEventMessage(eventJson("FAULT_CLEARED", "INFO", "BRAKE_WEAR"));
+
+        Standard recoveredRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(recoveredRobot.getStatus()).isEqualTo(RobotStatus.IDLE);
+    }
+
+    private String telemetryJson(
+            double battery, String lockState, double lat, double lon,
+            String hubId, String faultCode, double speedKmh) {
+        String hubJson = hubId == null ? "null" : "\"" + hubId + "\"";
+        String faultJson = faultCode == null ? "null" : "\"" + faultCode + "\"";
+        return String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"batteryPercent\":%.2f,\"lockState\":\"%s\"," +
+                "\"position\":{\"lat\":%.6f,\"lon\":%.6f},\"hubId\":%s,\"faultCode\":%s,\"speedKmh\":%.2f}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId(),
+                battery, lockState, lat, lon, hubJson, faultJson, speedKmh);
+    }
+
+    private String eventJson(String eventType, String severity, String faultCode) {
+        return String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"event\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"eventType\":\"%s\",\"severity\":\"%s\",\"faultCode\":\"%s\",\"lockState\":null}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId(),
+                eventType, severity, faultCode);
+    }
+}

@@ -19,16 +19,17 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BadRequestException;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
-import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
@@ -36,7 +37,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
-import org.springframework.context.annotation.Lazy;
 
 @Service
 @RequiredArgsConstructor
@@ -63,18 +63,11 @@ public class DispatchService {
     @Autowired(required = false)
     private FleetCommandPort fleetCommandPort;
 
-    /**
-     * Attempts to automatically match and assign a created order to the best eligible robot (US09, BR1-BR4).
-     * If no robot is eligible, the order stays CREATED and a NO_ROBOTS_AVAILABLE alert is raised.
-     */
     @Transactional
     public boolean dispatchOrder(Parcel parcel) {
         return tryDispatch(parcel, true);
     }
 
-    /**
-     * Dispatches an existing parcel by ID.
-     */
     @Transactional
     public Parcel dispatchParcelById(Long parcelId) {
         Parcel parcel = parcelRepository.findById(parcelId)
@@ -83,9 +76,6 @@ public class DispatchService {
         return parcel;
     }
 
-    /**
-     * Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
-     */
     @Transactional
     public List<Parcel> processWaitingOrders(UUID fleetId) {
         List<Parcel> waitingOrders = parcelRepository
@@ -147,10 +137,6 @@ public class DispatchService {
         handleRobotMalfunction(robotId, reason);
     }
 
-    /**
-     * Hospital-scoped recall for US11 live fleet controls (BR10, BR12).
-     * Delegates order requeue/fail behavior to {@link #recallRobot(UUID, String)} and enriches the live response DTO.
-     */
     @Transactional
     public RobotRecallResponseDto recallRobotWithDetails(UUID robotId, UUID fleetId, RobotRecallRequestDto request) {
         if (request == null || !Boolean.TRUE.equals(request.getConfirmed())) {
@@ -324,6 +310,9 @@ public class DispatchService {
     }
 
     private void assignParcelToRobot(Parcel parcel, Robot robot) {
+        if (robot.getLocation() != null && robot.getLocation().getLatitude() != null && robot.getLocation().getLongitude() != null) {
+            parcel.setPickupLocation(new Location(robot.getLocation().getLatitude(), robot.getLocation().getLongitude()));
+        }
         robot.setCurrentParcel(parcel);
         robot.setCurWeight(parcel.getWeight());
         robot.setStatus(RobotStatus.EN_ROUTE);
@@ -331,6 +320,7 @@ public class DispatchService {
         parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
         robotRepository.save(robot);
         parcelRepository.save(parcel);
+        sendUnlockCommand(robot);
     }
 
     private void validateRobotEligibility(Robot robot, Parcel parcel) {
@@ -341,7 +331,8 @@ public class DispatchService {
             return;
         }
         String robotName = robot.getName();
-        if (robot.getLifecycle() != RobotLifecycle.ACTIVE || robot.getStatus() != RobotStatus.IDLE) {
+        if (robot.getLifecycle() != RobotLifecycle.ACTIVE
+                || (robot.getStatus() != RobotStatus.IDLE && robot.getStatus() != RobotStatus.CHARGING)) {
             throw new BusinessRuleViolationException(robotName + " is not available for dispatch");
         }
         if (robot.getBattery() == null || robot.getBattery() < MIN_BOOKING_BATTERY) {
@@ -383,8 +374,7 @@ public class DispatchService {
                 ? parcel.getDeliveryCost().getDistanceKm() * 2.0
                 : 0.0;
 
-        List<Robot> candidates = robotRepository.findByFleetIdAndLifecycleAndStatus(
-                fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE);
+        List<Robot> candidates = robotRepository.findByFleetId(fleetId);
 
         Optional<Robot> bestRobot = candidates.stream()
                 .filter(robot -> isEligible(robot, parcel, roundTripKm))
@@ -409,6 +399,9 @@ public class DispatchService {
         }
 
         Robot selected = bestRobot.get();
+        if (selected.getLocation() != null && selected.getLocation().getLatitude() != null && selected.getLocation().getLongitude() != null) {
+            parcel.setPickupLocation(new Location(selected.getLocation().getLatitude(), selected.getLocation().getLongitude()));
+        }
         parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
         parcel.setRobot(selected);
         selected.setStatus(RobotStatus.EN_ROUTE);
@@ -418,27 +411,35 @@ public class DispatchService {
 
         robotRepository.save(selected);
         parcelRepository.save(parcel);
+        sendUnlockCommand(selected);
         return true;
     }
 
+    private void sendUnlockCommand(Robot robot) {
+        if (fleetCommandPort != null && robot.getFleet() != null) {
+            try {
+                fleetCommandPort.sendUnlockCommand(robot.getFleet().getId(), robot.getId());
+            } catch (Exception ignored) {
+                // Keep dispatch resilient even if MQTT broker is temporarily unavailable
+            }
+        }
+    }
+
     boolean isEligible(Robot robot, Parcel parcel, double roundTripKm) {
-        if (robot.getLifecycle() != RobotLifecycle.ACTIVE || robot.getStatus() != RobotStatus.IDLE) {
+        if (robot.getLifecycle() != RobotLifecycle.ACTIVE
+                || (robot.getStatus() != RobotStatus.IDLE && robot.getStatus() != RobotStatus.CHARGING)) {
             return false;
         }
-        // BR1: minimum battery at booking >= 20%
         if (robot.getBattery() == null || robot.getBattery() < MIN_BOOKING_BATTERY) {
             return false;
         }
-        // BR2: battery after round trip >= 10% reserve (5% drain per km)
         if (!hasEnoughBatteryForRoundTrip(robot.getBattery(), roundTripKm)) {
             return false;
         }
-        // BR3: order weight > 0 and fits payload capacity
         float currentWeight = robot.getCurWeight() != null ? robot.getCurWeight() : 0.0f;
         if (parcel.getWeight() <= 0 || currentWeight + parcel.getWeight() > robot.getMaxWeight()) {
             return false;
         }
-        // BR4: temperature-sensitive order requires a refrigerated robot
         return !parcel.isNeedsRefrigeration() || robot instanceof Refrigerated;
     }
 

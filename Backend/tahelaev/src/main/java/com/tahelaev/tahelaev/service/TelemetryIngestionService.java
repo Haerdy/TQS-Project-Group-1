@@ -1,15 +1,23 @@
 package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Location;
+import com.tahelaev.tahelaev.domain.Parcel;
+import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Robot;
+import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotStatus;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.fleet.port.VehicleFaultEvent;
 import com.tahelaev.tahelaev.fleet.port.VehicleTelemetry;
 import com.tahelaev.tahelaev.repository.AlertRepository;
+import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -25,11 +33,19 @@ public class TelemetryIngestionService {
     static final float LOW_BATTERY_THRESHOLD = 20.0f;
 
     private final RobotRepository robotRepository;
+    private final ParcelRepository parcelRepository;
     private final AlertRepository alertRepository;
     private final AlertService alertService;
     private final DispatchService dispatchService;
     private final RobotService robotService;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
+
+    @Lazy
+    @Autowired(required = false)
+    private FleetCommandPort fleetCommandPort;
+
+    @Autowired(required = false)
+    private ParcelStatusStream parcelStatusStream;
 
     @Transactional
     public void onTelemetryReceived(VehicleTelemetry telemetry) {
@@ -40,19 +56,31 @@ public class TelemetryIngestionService {
         }
 
         Robot robot = robotOpt.get();
+        Location previousLocation = robot.getLocation();
+
         robot.setBattery(telemetry.batteryPercent());
         if (telemetry.latitude() != null && telemetry.longitude() != null) {
-            robot.setLocation(Location.builder()
+            Location nextLocation = Location.builder()
                     .latitude(telemetry.latitude())
                     .longitude(telemetry.longitude())
-                    .build());
+                    .build();
+            if (previousLocation != null && previousLocation.getLatitude() != null && previousLocation.getLongitude() != null) {
+                double stepKm = DispatchService.distanceToPickupKm(previousLocation, nextLocation);
+                if (stepKm > 0.00001 && stepKm < 50.0) {
+                    float currentMileage = robot.getMileageKm() != null ? robot.getMileageKm() : 0.0f;
+                    robot.setMileageKm(currentMileage + (float) stepKm);
+                }
+            }
+            robot.setLocation(nextLocation);
         }
 
         LocalDateTime eventTime = telemetry.timestamp() != null
                 ? LocalDateTime.ofInstant(telemetry.timestamp(), ZoneOffset.UTC)
                 : LocalDateTime.now(ZoneOffset.UTC);
         robot.setLastTelemetryAt(eventTime);
-        robot.setStatus(resolveRobotStatus(telemetry));
+
+        advanceParcelLifecycleIfNeeded(robot, telemetry);
+        robot.setStatus(resolveRobotStatus(robot, telemetry));
 
         Robot savedRobot = robotRepository.save(robot);
 
@@ -67,7 +95,83 @@ public class TelemetryIngestionService {
             );
         }
 
-        liveUpdatePublisher.publishEvent(telemetry.fleetId(), "robot-telemetry", robotService.toDto(savedRobot));
+        // Se o robô está livre (IDLE ou CHARGING com bateria >= 20%), tenta despachar encomendas CREATED em fila
+        if (savedRobot.getCurrentParcel() == null
+                && (savedRobot.getStatus() == RobotStatus.IDLE || savedRobot.getStatus() == RobotStatus.CHARGING)
+                && savedRobot.getBattery() != null && savedRobot.getBattery() >= DispatchService.MIN_BOOKING_BATTERY) {
+            dispatchService.processWaitingOrders(telemetry.fleetId());
+            savedRobot = robotRepository.findByIdAndFleetId(telemetry.vehicleId(), telemetry.fleetId()).orElse(savedRobot);
+        }
+
+        RobotDto robotDto = robotService.toDto(savedRobot);
+        liveUpdatePublisher.publishEvent(telemetry.fleetId(), "robot-telemetry", robotDto);
+        if (parcelStatusStream != null && savedRobot.getCurrentParcel() != null) {
+            parcelStatusStream.publishTelemetry(savedRobot.getCurrentParcel().getId(), robotDto);
+        }
+    }
+
+    private void advanceParcelLifecycleIfNeeded(Robot robot, VehicleTelemetry telemetry) {
+        Parcel parcel = robot.getCurrentParcel();
+        if (parcel == null) {
+            return;
+        }
+
+        if (parcel.getPickupLocation() == null && robot.getLocation() != null) {
+            parcel.setPickupLocation(Location.builder()
+                    .latitude(robot.getLocation().getLatitude())
+                    .longitude(robot.getLocation().getLongitude())
+                    .build());
+            parcelRepository.save(parcel);
+        }
+
+        // Quando o veículo sai do hub (hubId == null), avança ASSIGNED -> IN_TRANSIT
+        if (parcel.getStatus() == ParcelStatus.ASSIGNED && telemetry.hubId() == null) {
+            parcel.setStatus(ParcelStatus.IN_TRANSIT);
+            if (parcel.getStatusHistory() != null) {
+                parcel.getStatusHistory().add(ParcelStatusChange.builder()
+                        .parcel(parcel)
+                        .status(ParcelStatus.IN_TRANSIT)
+                        .changedAt(LocalDateTime.now())
+                        .build());
+            }
+            parcelRepository.save(parcel);
+            return;
+        }
+
+        // Quando estava IN_TRANSIT e chegou ao hub de destino (hubId != null), conclui a entrega
+        if (parcel.getStatus() == ParcelStatus.IN_TRANSIT && telemetry.hubId() != null) {
+            parcel.setStatus(ParcelStatus.DELIVERED);
+            if (parcel.getStatusHistory() != null) {
+                parcel.getStatusHistory().add(ParcelStatusChange.builder()
+                        .parcel(parcel)
+                        .status(ParcelStatus.DELIVERED)
+                        .changedAt(LocalDateTime.now())
+                        .build());
+            }
+            parcelRepository.save(parcel);
+            robot.setCurrentParcel(null);
+            robot.setCurWeight(0.0f);
+
+            if (fleetCommandPort != null && robot.getFleet() != null) {
+                try {
+                    fleetCommandPort.sendLockCommand(robot.getFleet().getId(), robot.getId());
+                } catch (Exception ex) {
+                    log.debug("Could not send lock command after delivery for robot {}: {}", robot.getId(), ex.getMessage());
+                }
+            }
+            return;
+        }
+
+        // Encomendas ASSIGNED (incluindo as do seed inicial) enquanto o robô está no hub: pede unlock ao simulador
+        if (parcel.getStatus() == ParcelStatus.ASSIGNED && telemetry.hubId() != null) {
+            if (fleetCommandPort != null && robot.getFleet() != null) {
+                try {
+                    fleetCommandPort.sendUnlockCommand(robot.getFleet().getId(), robot.getId());
+                } catch (Exception ex) {
+                    log.debug("Unlock command failed for robot {}: {}", robot.getId(), ex.getMessage());
+                }
+            }
+        }
     }
 
     @Transactional
@@ -97,11 +201,14 @@ public class TelemetryIngestionService {
                 ));
     }
 
-    private RobotStatus resolveRobotStatus(VehicleTelemetry telemetry) {
+    private RobotStatus resolveRobotStatus(Robot robot, VehicleTelemetry telemetry) {
         if (telemetry.faultCode() != null && !telemetry.faultCode().isBlank()) {
             return RobotStatus.OFFLINE;
         }
-        if (!telemetry.locked()) {
+        if (robot.getStatus() == RobotStatus.PAUSED) {
+            return RobotStatus.PAUSED;
+        }
+        if (robot.getCurrentParcel() != null || !telemetry.locked()) {
             return RobotStatus.EN_ROUTE;
         }
         if (telemetry.hubId() != null && telemetry.batteryPercent() < 100.0f) {

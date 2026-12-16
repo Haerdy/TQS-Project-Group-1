@@ -12,12 +12,12 @@ export function OrderList({ load, deps, title, onOpen, showTrack = false, user =
   const [code, setCode] = useState('');
   const [trackError, setTrackError] = useState(null);
 
-  // Atualiza a lista de encomendas em tempo real via SSE da frota ou polling leve enquanto houver encomendas ativas
+  const hasActive = (data || []).some((o) => !TERMINAL_STATUSES.includes(o.status));
+
   useEffect(() => {
-    const hasActive = (data || []).some((o) => !TERMINAL_STATUSES.includes(o.status));
     if (!hasActive) return undefined;
 
-    if (user?.fleetId) {
+    if (user?.fleetId && user?.role !== 'END_USER') {
       return api.watchFleet(user.fleetId, user, (_payload, eventName) => {
         if (eventName === 'dashboard-snapshot' || eventName.startsWith('robot-')) {
           reload();
@@ -27,7 +27,7 @@ export function OrderList({ load, deps, title, onOpen, showTrack = false, user =
 
     const timer = setInterval(reload, 4000);
     return () => clearInterval(timer);
-  }, [data, user?.fleetId, user?.role]);
+  }, [hasActive, user?.fleetId, user?.role]);
 
   const track = async (e) => {
     e.preventDefault();
@@ -109,21 +109,27 @@ export function OrderList({ load, deps, title, onOpen, showTrack = false, user =
   );
 }
 
-/** Order page with live status (US08), robot telemetry progress, and cancellation (BR5). */
+/** Order page with live status (US08), robot distance progress, and cancellation (BR5). */
 export function OrderDetail({ initial, user = null, canCancel, onBack }) {
   const [order, setOrder] = useState(initial);
   const [robot, setRobot] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
 
-  // The server pushes every status change, so the page updates without reloading (US08 / SLO6).
+  // The server pushes every status change and live robot telemetry via SSE, so the page updates in real time (US08 / SLO6).
   useEffect(() => {
     const refresh = () => api.getOrder(initial.id).then(setOrder).catch(() => {});
     refresh();
-    return api.watchOrder(initial.id, refresh);
+    return api.watchOrder(initial.id, (payload, eventName) => {
+      if (eventName === 'robot-telemetry' && payload?.id) {
+        setRobot(payload);
+      } else {
+        refresh();
+      }
+    });
   }, [initial.id]);
 
-  // Atualiza telemetria em tempo real (bateria, GPS, ETA) do robô atribuído
+  // Fetches initial robot snapshot when assigned; fleet admins also subscribe to the fleet SSE stream.
   useEffect(() => {
     const fleetId = order.fleetId || user?.fleetId;
     if (!fleetId || !order.robotId) {
@@ -131,34 +137,24 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
       return undefined;
     }
 
-    const fetchRobot = () =>
-      api.getRobot(fleetId, order.robotId).then(setRobot).catch(() => {});
-    fetchRobot();
+    api.getRobot(fleetId, order.robotId).then(setRobot).catch(() => {});
 
-    if (TERMINAL_STATUSES.includes(order.status)) {
+    if (TERMINAL_STATUSES.includes(order.status) || !user?.fleetId || user?.role === 'END_USER') {
       return undefined;
     }
 
-    if (user?.fleetId) {
-      return api.watchFleet(fleetId, user, (payload, eventName) => {
-        if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
-          const match = payload.robots.find((r) => r.id === order.robotId);
-          if (match) setRobot(match);
-        } else {
-          const updated = payload?.robot || (payload?.id === order.robotId ? payload : null);
-          if (updated && updated.id === order.robotId) {
-            setRobot(updated);
-            api.getOrder(order.id).then(setOrder).catch(() => {});
-          }
+    return api.watchFleet(fleetId, user, (payload, eventName) => {
+      if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
+        const match = payload.robots.find((r) => r.id === order.robotId);
+        if (match) setRobot(match);
+      } else {
+        const updated = payload?.robot || (payload?.id === order.robotId ? payload : null);
+        if (updated && updated.id === order.robotId) {
+          setRobot(updated);
+          api.getOrder(order.id).then(setOrder).catch(() => {});
         }
-      });
-    }
-
-    const timer = setInterval(() => {
-      fetchRobot();
-      api.getOrder(order.id).then(setOrder).catch(() => {});
-    }, 2000);
-    return () => clearInterval(timer);
+      }
+    });
   }, [order.id, order.fleetId, order.robotId, order.status, user]);
 
   const cancel = async () => {
@@ -179,6 +175,16 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
   const reachedAt = (status) =>
     (order.statusHistory || []).filter((change) => change.status === status).pop()?.changedAt;
   const offFlow = step === -1;
+
+  const totalDistanceKm = robot?.routeTotalDistanceKm ?? c.distanceKm ?? 0;
+  const traveledDistanceKm =
+    order.status === 'DELIVERED'
+      ? totalDistanceKm
+      : Math.max(0, robot?.routeDistanceTraveledKm ?? 0);
+  const distancePct =
+    totalDistanceKm > 0
+      ? Math.min(100, Math.round((traveledDistanceKm / totalDistanceKm) * 100))
+      : 0;
 
   return (
     <div className="stack">
@@ -220,11 +226,31 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
               <span>
                 {(robot?.currentParcelEta || order.eta)
                   ? `ETA: ${dateTime(robot?.currentParcelEta || order.eta)}`
-                  : `Distance: ${c.distanceKm ?? '—'} km`}
+                  : totalDistanceKm > 0
+                    ? `Distance: ${totalDistanceKm.toFixed(2)} km`
+                    : ''}
               </span>
             </div>
+
+            {order.robotId && totalDistanceKm > 0 && (
+              <div style={{ marginTop: '0.5rem' }}>
+                <div className="row between small muted">
+                  <span>Distance progress</span>
+                  <span>
+                    {traveledDistanceKm.toFixed(2)} / {totalDistanceKm.toFixed(2)} km ({distancePct}%)
+                  </span>
+                </div>
+                <div className="battery-track" style={{ width: '100%', marginTop: '0.25rem' }}>
+                  <div
+                    className="battery-fill ok"
+                    style={{ width: `${distancePct}%`, transition: 'width 0.4s ease-out' }}
+                  />
+                </div>
+              </div>
+            )}
+
             {robot && (
-              <div className="muted small" style={{ marginTop: '0.35rem' }}>
+              <div className="muted small" style={{ marginTop: '0.4rem' }}>
                 Status: {robot.status} · Battery: {Math.round(robot.battery ?? 0)}%
                 {robot.location && ` · GPS: ${robot.location.latitude?.toFixed(4)}, ${robot.location.longitude?.toFixed(4)}`}
               </div>

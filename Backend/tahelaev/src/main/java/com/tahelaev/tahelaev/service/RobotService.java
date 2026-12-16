@@ -15,6 +15,7 @@ import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
@@ -58,6 +59,7 @@ public class RobotService {
     private static final float SAFE_MIN_TEMP_C = 2.0f;
     private static final float SAFE_MAX_TEMP_C = 8.0f;
     private static final float DEFAULT_TARGET_TEMP_C = 4.0f;
+    private static final double SIM_HUB_SPAN_KM = 0.542;
 
     public static boolean isTemperatureInSafeRange(float temperatureC) {
         return temperatureC >= SAFE_MIN_TEMP_C && temperatureC <= SAFE_MAX_TEMP_C;
@@ -579,6 +581,23 @@ public class RobotService {
         }
         Parcel parcel = robot.getCurrentParcel();
 
+        Float totalDistanceKm = null;
+        Float traveledDistanceKm = null;
+        if (parcel != null && parcel.getDeliveryCost() != null && parcel.getDeliveryCost().getDistanceKm() != null
+                && parcel.getDeliveryCost().getDistanceKm() > 0) {
+            totalDistanceKm = parcel.getDeliveryCost().getDistanceKm();
+            if (parcel.getStatus() == ParcelStatus.DELIVERED) {
+                traveledDistanceKm = totalDistanceKm;
+            } else if (parcel.getPickupLocation() != null && robot.getLocation() != null) {
+                double rawKm = DispatchService.distanceToPickupKm(parcel.getPickupLocation(), robot.getLocation());
+                double progressRatio = Math.min(1.0, Math.max(0.0, rawKm / SIM_HUB_SPAN_KM));
+                double scaledKm = progressRatio * totalDistanceKm;
+                traveledDistanceKm = Math.round(scaledKm * 1000.0f) / 1000.0f;
+            } else {
+                traveledDistanceKm = 0.0f;
+            }
+        }
+
         RobotDto.RobotDtoBuilder builder = RobotDto.builder()
                 .id(robot.getId())
                 .name(robot.getName())
@@ -597,6 +616,8 @@ public class RobotService {
                 .currentParcelTrackingCode(parcel != null ? parcel.getTrackingCode() : null)
                 .currentParcelStatus(parcel != null ? parcel.getStatus() : null)
                 .currentParcelEta(parcel != null ? parcel.getEta() : null)
+                .routeDistanceTraveledKm(traveledDistanceKm)
+                .routeTotalDistanceKm(totalDistanceKm)
                 .returningToBase(Boolean.TRUE.equals(robot.getReturningToBase()))
                 .pausedAt(robot.getPausedAt())
                 .lastTelemetryAt(robot.getLastTelemetryAt());

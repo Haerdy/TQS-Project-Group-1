@@ -148,9 +148,8 @@ class FleetSimulator:
                 v.hub_id = v.dest_hub["id"]
                 v.dest_hub = None
                 v.speed_kmh = 0.0
-                if v.auto_trip:
-                    v.lock_state = "locked"
-                    v.auto_trip = False
+                v.lock_state = "locked"
+                v.auto_trip = False
             else:
                 ratio = step_km / dist_km
                 v.lat += (t_lat - v.lat) * ratio
@@ -197,10 +196,11 @@ class FleetSimulator:
                 if v.fault_code is not None:
                     self.publish_response(vehicle_id, command_id, "REJECTED", "VEHICLE_FAULT")
                     return
-                if v.lock_state == "locked":
+                if v.dest_hub is None:
                     self._start_trip(v, auto=False)
                 else:
                     v.auto_trip = False
+                print(f"[Simulator] Vehicle {vehicle_id} unlocked -> heading to {v.dest_hub['id'] if v.dest_hub else 'none'}", flush=True)
                 self.publish_response(vehicle_id, command_id, "COMPLETED")
                 self.publish_telemetry(v)
             elif action == "lock":

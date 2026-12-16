@@ -45,6 +45,7 @@ public class MqttFleetAdapter implements FleetCommandPort {
 
     @PostConstruct
     public void connectAndSubscribe() {
+        log.info("Initializing MqttFleetAdapter targeting {}:{}", brokerHost, brokerPort);
         client = MqttClient.builder()
                 .useMqttVersion5()
                 .identifier("tahelaev-backend-" + UUID.randomUUID().toString().substring(0, 8))
@@ -164,11 +165,13 @@ public class MqttFleetAdapter implements FleetCommandPort {
 
     private void publishCommand(UUID fleetId, UUID vehicleId, String action) {
         if (client == null || fleetId == null || vehicleId == null) {
+            log.warn("Cannot publish {} command: MQTT client or IDs are null", action);
             return;
         }
         try {
             String topic = String.format("fleet/%s/vehicles/%s/commands/%s", fleetId, vehicleId, action);
             String payload = buildCommandPayload(fleetId, vehicleId);
+            log.info("Publishing MQTT command {} to topic {}", action, topic);
             client.publishWith()
                     .topic(topic)
                     .qos(MqttQos.AT_LEAST_ONCE)

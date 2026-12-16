@@ -118,7 +118,7 @@ export default function Fleet({ user, readOnly = false }) {
                 <tr>
                   <th>Name</th>
                   <th>Type</th>
-                  <th>Status</th>
+                  <th>Status &amp; Progress</th>
                   <th>Battery</th>
                   <th>Payload</th>
                   <th>Lifecycle</th>
@@ -133,7 +133,12 @@ export default function Fleet({ user, readOnly = false }) {
                       {r.currentTempC != null && <div className="muted small">❄ {r.currentTempC} °C</div>}
                     </td>
                     <td>{pretty(r.robotType)}</td>
-                    <td><StatusBadge status={r.status} /></td>
+                    <td>
+                      <StatusBadge status={r.status} />
+                      {r.routeTotalDistanceKm > 0 && (r.status === 'EN_ROUTE' || r.status === 'PAUSED') && (
+                        <RouteProgress traveled={r.routeDistanceTraveledKm} total={r.routeTotalDistanceKm} />
+                      )}
+                    </td>
                     <td><Battery value={r.battery} /></td>
                     <td>{r.maxWeight} kg</td>
                     <td>
@@ -171,6 +176,21 @@ export default function Fleet({ user, readOnly = false }) {
           </div>
         )}
       </Card>
+    </div>
+  );
+}
+
+function RouteProgress({ traveled, total }) {
+  const done = Math.max(0, traveled ?? 0);
+  const pct = Math.min(100, Math.round((done / total) * 100));
+  return (
+    <div style={{ marginTop: '0.35rem', minWidth: '120px' }} title={`${done.toFixed(2)} / ${total.toFixed(2)} km (${pct}%)`}>
+      <div className="battery-track" style={{ width: '100%' }}>
+        <div className="battery-fill ok" style={{ width: `${pct}%`, transition: 'width 0.4s ease-out' }} />
+      </div>
+      <div className="muted small" style={{ marginTop: '0.15rem' }}>
+        {done.toFixed(2)} / {total.toFixed(2)} km ({pct}%)
+      </div>
     </div>
   );
 }
