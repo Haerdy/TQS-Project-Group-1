@@ -121,7 +121,7 @@ class DispatchServiceTest {
 
         when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
         when(robotRepository.findById(robotId)).thenReturn(Optional.of(robot));
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of());
         when(parcelRepository.findById(100L)).thenReturn(Optional.of(parcel));
         when(robotService.toDto(any(Robot.class))).thenAnswer(inv -> {

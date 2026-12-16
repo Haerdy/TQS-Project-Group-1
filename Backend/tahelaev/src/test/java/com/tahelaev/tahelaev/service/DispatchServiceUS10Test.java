@@ -157,7 +157,7 @@ class DispatchServiceUS10Test {
         robot1.setCurrentParcel(order);
 
         when(robotRepository.findById(robot1.getId())).thenReturn(Optional.of(robot1));
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of(robot2));
 
         dispatchService.handleRobotMalfunction(robot1.getId(), "Motor stall");
@@ -190,7 +190,7 @@ class DispatchServiceUS10Test {
         robot1.setCurrentParcel(order);
 
         when(robotRepository.findById(robot1.getId())).thenReturn(Optional.of(robot1));
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of());
 
         dispatchService.handleRobotMalfunction(robot1.getId(), null);
@@ -487,7 +487,7 @@ class DispatchServiceUS10Test {
         when(parcelRepository.findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(fleetId, ParcelStatus.CREATED))
                 .thenReturn(List.of(order3, order1));
         // Only robot2 is IDLE, so first dispatched order gets it
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of(robot2))
                 .thenReturn(List.of());
 

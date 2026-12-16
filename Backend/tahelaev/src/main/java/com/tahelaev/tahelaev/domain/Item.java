@@ -33,7 +33,7 @@ public class Item {
     @Column(name = "name", nullable = false)
     private String name;
 
-    @Column(name = "value", nullable = false)
+    @Column(name = "\"value\"", nullable = false)
     private float value;
 
     @Column(name = "iva", nullable = false)
