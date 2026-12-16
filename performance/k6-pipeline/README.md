@@ -4,7 +4,7 @@ These scripts are intended for a routine post-deploy pipeline against a persiste
 
 Each script runs with a fixed maximum of 10 virtual users and 5 iterations per VU (50 measured endpoint requests). This is a bounded post-deploy smoke/SLO profile, not a capacity benchmark. The default order and fleet IDs, admin account, and `BASE_URL` match the existing `performance/k6` scripts. Override `BASE_URL`, `FLEET_ID`, `PARCEL_ID`, `EMAIL`, or `PASSWORD` with environment variables when targeting another deployment/fixture set. Keep the configured order ID valid and visible to the system-admin account.
 
-All checks require p95 endpoint response time below 750 ms and a check success rate above 99%. The higher latency threshold accounts for the slower response times observed when these checks run in the pipeline compared with local runs. Empty fleet order, robot, or alert lists are valid; returned entries are checked for the fields supplied by the corresponding project DTOs.
+All checks require p95 endpoint response time below 500 ms and a check success rate above 99%. Each script sends 20 sequential warm-up requests to its endpoint during `setup`; these requests exercise the endpoint before measurement and are excluded from the `slo_pipeline` thresholds. Empty fleet order, robot, or alert lists are valid; returned entries are checked for the fields supplied by the corresponding project DTOs.
 
 Run an individual check from the repository root, for example:
 
@@ -12,12 +12,14 @@ Run an individual check from the repository root, for example:
 k6 run performance/k6-pipeline/slo1-order-detail.js
 ```
 
-On pushes to `dev`, the GitHub Actions workflow runs these three checks against `http://deti-tqs-18:18080` after deployment. The check runs on a self-hosted runner so it can reach the dev environment, and any failed check makes the workflow fail. The order-detail, robot-list, and alert checks can also be run manually from the repository root (the first failing SLO stops the step):
+On pushes to `dev`, the GitHub Actions workflow runs these three checks against `http://deti-tqs-18:18080` after deployment. The check runs on a self-hosted runner so it can reach the dev environment. All three checks run even if an earlier check fails, and any failed check makes the workflow fail. The order-detail, robot-list, and alert checks can also be run manually from the repository root; the command runs every check and returns a failing status if any check fails:
 
 ```sh
-for script in performance/k6-pipeline/slo1-order-detail.js performance/k6-pipeline/slo3-robot-list.js performance/k6-pipeline/slo5-fleet-alerts.js; do
-  k6 run "$script" || exit $?
+status=0
+for script in performance/k6-pipeline/slo1-order-detail.js performance/k6-pipeline/slo2-robot-list.js performance/k6-pipeline/slo3-fleet-alerts.js; do
+  k6 run "$script" || status=1
 done
+exit "$status"
 ```
 
-The scripts cover order detail, fleet robot list, and unacknowledged fleet alerts. Login requests are made once in k6 `setup` and are not included in the endpoint latency threshold.
+The scripts cover order detail, fleet robot list, and unacknowledged fleet alerts. Login requests are made once in k6 `setup` and are not included in the endpoint latency threshold. Warm-up requests are also made in `setup` without the `slo_pipeline` tag, so neither login nor warm-up latency contributes to the SLO threshold.

@@ -160,9 +160,11 @@ jobs:
       - name: Run k6 SLO checks against dev
         shell: bash
         run: |
+          status=0
           for script in \
             performance/k6-pipeline/slo1-order-detail.js \
-            performance/k6-pipeline/slo3-robot-list.js \
-            performance/k6-pipeline/slo5-fleet-alerts.js; do
-            k6 run "$script"
+            performance/k6-pipeline/slo2-robot-list.js \
+            performance/k6-pipeline/slo3-fleet-alerts.js; do
+            k6 run "$script" || status=1
           done
+          exit "$status"
