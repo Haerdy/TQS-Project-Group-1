@@ -4,8 +4,8 @@ import { BASE_URL, FLEET_ID, VUS, ITERATIONS_PER_VU, login, readHeaders } from '
 
 export const options = {
   scenarios: {
-    warmup: { executor: 'per-vu-iterations', exec: 'warmup', vus: VUS, iterations: 10, maxDuration: '2m' },
-    robot_list: { executor: 'per-vu-iterations', startTime: '10s', vus: VUS, iterations: ITERATIONS_PER_VU, maxDuration: '2m' },
+    warmup: { executor: 'per-vu-iterations', exec: 'warmup', vus: VUS, iterations: 10, maxDuration: '25s' },
+    robot_list: { executor: 'per-vu-iterations', startTime: '30s', vus: VUS, iterations: ITERATIONS_PER_VU, maxDuration: '2m' },
   },
   thresholds: {
     'http_req_duration{slo_pipeline:true}': ['p(95)<500'],
