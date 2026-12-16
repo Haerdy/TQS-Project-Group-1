@@ -22,23 +22,6 @@ export function login() {
   return { sessionCookie: cookie[1] };
 }
 
-// Warm the application and the endpoint-specific JVM/database/cache paths before
-// measured iterations begin. These requests intentionally have no slo_pipeline
-// tag, so they are excluded from the SLO thresholds.
-export function warmUp(url, data, name, requests = 20) {
-  const params = {
-    headers: readHeaders(data),
-    tags: { name: `WARM-UP ${name}` },
-  };
-
-  for (let request = 0; request < requests; request += 1) {
-    const response = http.get(url, params);
-    if (response.status !== 200) {
-      throw new Error(`Warm-up request for ${name} failed with HTTP ${response.status}.`);
-    }
-  }
-}
-
 export function readHeaders(data) {
   return {
     Cookie: `JSESSIONID=${data.sessionCookie}`,

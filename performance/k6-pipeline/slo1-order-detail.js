@@ -1,9 +1,12 @@
 import http from 'k6/http';
 import { check } from 'k6';
-import { BASE_URL, PARCEL_ID, VUS, ITERATIONS_PER_VU, login, readHeaders, isObject, warmUp } from './common.js';
+import { BASE_URL, PARCEL_ID, VUS, ITERATIONS_PER_VU, login, readHeaders, isObject } from './common.js';
 
 export const options = {
-  scenarios: { order_detail: { executor: 'per-vu-iterations', vus: VUS, iterations: ITERATIONS_PER_VU, maxDuration: '2m' } },
+  scenarios: {
+    warmup: { executor: 'per-vu-iterations', exec: 'warmup', vus: VUS, iterations: 10, maxDuration: '2m' },
+    order_detail: { executor: 'per-vu-iterations', startTime: '10s', vus: VUS, iterations: ITERATIONS_PER_VU, maxDuration: '2m' },
+  },
   thresholds: {
     'http_req_duration{slo_pipeline:true}': ['p(95)<500'],
     'checks{slo_pipeline:true}': ['rate>0.99'],
@@ -11,9 +14,13 @@ export const options = {
 };
 
 export function setup() {
-  const data = login();
-  warmUp(`${BASE_URL}/api/parcels/${encodeURIComponent(PARCEL_ID)}`, data, 'GET /api/parcels/{id}');
-  return data;
+  return login();
+}
+
+export function warmup(data) {
+  http.get(`${BASE_URL}/api/parcels/${encodeURIComponent(PARCEL_ID)}`, {
+    headers: readHeaders(data), tags: { name: 'WARM-UP GET /api/parcels/{id}' },
+  });
 }
 
 export default function (data) {

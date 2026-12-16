@@ -4,7 +4,7 @@ These scripts are intended for a routine post-deploy pipeline against a persiste
 
 Each script runs with a fixed maximum of 10 virtual users and 5 iterations per VU (50 measured endpoint requests). This is a bounded post-deploy smoke/SLO profile, not a capacity benchmark. The default order and fleet IDs, admin account, and `BASE_URL` match the existing `performance/k6` scripts. Override `BASE_URL`, `FLEET_ID`, `PARCEL_ID`, `EMAIL`, or `PASSWORD` with environment variables when targeting another deployment/fixture set. Keep the configured order ID valid and visible to the system-admin account.
 
-All checks require p95 endpoint response time below 500 ms and a check success rate above 99%. Each script sends 20 sequential warm-up requests to its endpoint during `setup`; these requests exercise the endpoint before measurement and are excluded from the `slo_pipeline` thresholds. Empty fleet order, robot, or alert lists are valid; returned entries are checked for the fields supplied by the corresponding project DTOs.
+All checks require p95 endpoint response time below 500 ms and a check success rate above 99%. Each script starts a concurrent warm-up scenario with 10 VUs × 10 requests to its endpoint, followed 10 seconds later by the measured scenario. Warm-up requests are untagged and excluded from the `slo_pipeline` thresholds. Empty fleet order, robot, or alert lists are valid; returned entries are checked for the fields supplied by the corresponding project DTOs.
 
 Run an individual check from the repository root, for example:
 
@@ -16,10 +16,10 @@ On pushes to `dev`, the GitHub Actions workflow runs these three checks against 
 
 ```sh
 status=0
-for script in performance/k6-pipeline/slo1-order-detail.js performance/k6-pipeline/slo2-robot-list.js performance/k6-pipeline/slo3-fleet-alerts.js; do
+for script in performance/k6-pipeline/slo1-order-detail.js performance/k6-pipeline/slo3-robot-list.js performance/k6-pipeline/slo5-fleet-alerts.js; do
   k6 run "$script" || status=1
 done
 exit "$status"
 ```
 
-The scripts cover order detail, fleet robot list, and unacknowledged fleet alerts. Login requests are made once in k6 `setup` and are not included in the endpoint latency threshold. Warm-up requests are also made in `setup` without the `slo_pipeline` tag, so neither login nor warm-up latency contributes to the SLO threshold.
+The scripts cover order detail, fleet robot list, and unacknowledged fleet alerts. Login requests are made once in k6 `setup` and are not included in the endpoint latency threshold. Warm-up requests use a separate scenario without the `slo_pipeline` tag, so neither login nor warm-up latency contributes to the SLO threshold.
