@@ -70,6 +70,11 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
   is taken out of service (or retired, once it raised an alert). So a run against a shared stack such as dev adds
   at most one robot. Hospitals and patients the scenarios create stay; for a clean slate, recreate the test stack
   (`down -v`, then `up`).
+- **A fleet simulator may drive the robots.** Where one runs (TG-20), Hospital Aveiro's robots leave, ride and
+  deliver on their own, so the scenarios never assume an order stays where they put it: `BackDoor.advanceTo`
+  reports only the steps the simulator has not taken, and a scenario that must hold an order before pickup
+  (cancellation, BR5) runs in Hospital Coimbra, whose robots are not simulated. A paused robot is watched for a few
+  seconds to check that it really stopped (US11).
 - **The server's word is not the expected value.** Prices are worked out by the tests from BR7 and the price
   policies seeded in `docker/init.sql` (`support/Br7`); only the route's length comes from the server. The pickup
   point must be the hospital's seeded pharmacy, and the revenue report must grow by exactly what the delivered

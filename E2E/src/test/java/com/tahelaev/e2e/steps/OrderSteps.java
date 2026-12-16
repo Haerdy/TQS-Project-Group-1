@@ -17,7 +17,9 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -251,13 +253,19 @@ public class OrderSteps {
         JsonObject stored = World.backDoor().orderByTrackingCode(me, trackingCode);
         assertTrue(BackDoor.hasRobot(stored), "no robot was assigned to " + trackingCode);
         String robotId = stored.get("robotId").getAsString();
+        List<String> history = new ArrayList<>();
+        stored.getAsJsonArray("statusHistory").forEach(change ->
+                history.add(change.getAsJsonObject().get("status").getAsString()));
         assertAll(
-                () -> assertEquals("ASSIGNED", stored.get("status").getAsString(), "status"),
+                // A simulated robot may already have left with it: the order went through ASSIGNED either way.
+                () -> assertTrue(history.contains("ASSIGNED"), "status history " + history),
+                () -> assertTrue(List.of("ASSIGNED", "IN_TRANSIT", "DELIVERED").contains(stored.get("status").getAsString()),
+                        "status " + stored.get("status")),
                 // Only a robot of her hospital is found through the hospital's fleet (BR10).
                 () -> assertEquals(robotId, World.backDoor().robot(me.hospital, robotId).get("id").getAsString(),
                         "robot of " + me.hospital));
-        // The order page names the robot by the start of its id, instead of "Waiting for a robot".
-        assertThat(order.robot()).hasText(robotId.substring(0, 8));
+        // The order page names the robot (by its name and/or the start of its id), not "Waiting for a robot".
+        assertThat(order.robot()).containsText(robotId.substring(0, 8));
     }
 
     @Then("I see the order's tracking code, pickup code and medicines")

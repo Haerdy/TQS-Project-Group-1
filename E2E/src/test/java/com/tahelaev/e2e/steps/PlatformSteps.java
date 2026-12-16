@@ -116,8 +116,7 @@ public class PlatformSteps {
         reportBefore = World.backDoor().monthlyReport(Persona.Hospital.AVEIRO, month.getYear(), month.getMonthValue());
         JsonObject order = World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 2));
         order = World.backDoor().assigned(order);
-        World.backDoor().changeStatus(order, "IN_TRANSIT");
-        deliveredOrder = World.backDoor().changeStatus(order, "DELIVERED");
+        deliveredOrder = World.backDoor().advanceTo(order, "DELIVERED");
         assertEquals("DELIVERED", deliveredOrder.get("status").getAsString(), "precondition: the order was delivered");
     }
 

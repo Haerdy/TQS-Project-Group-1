@@ -22,10 +22,14 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** Glue for features/us08_cancel_order.feature. The signed-in patient is Maria Silva (see the Background). */
+/**
+ * Glue for features/us08_cancel_order.feature. The signed-in patient is Ana Pereira (see the Background), a patient
+ * of Hospital Coimbra: its robots are not driven by the fleet simulator, so an order stays assigned until the
+ * scenario reports the pickup. A simulated robot leaves the pharmacy as soon as it is assigned.
+ */
 public class CancelOrderSteps {
 
-    private static final Persona ME = Persona.MARIA_SILVA;
+    private static final Persona ME = Persona.ANA_PEREIRA;
     /** More than the demo hospital's refrigerated robots, plus any a scenario activated. */
     private static final int MAX_ORDERS_TO_FILL_THE_FLEET = 10;
     /** How the order page shows when a step was reached, e.g. "10/12/2026, 16:05" (en-GB, short). */
@@ -77,7 +81,7 @@ public class CancelOrderSteps {
 
     @When("the robot picks the order up")
     public void theRobotPicksTheOrderUp() {
-        World.backDoor().changeStatus(order, "IN_TRANSIT");
+        World.backDoor().advanceTo(order, "IN_TRANSIT");
     }
 
     @Then("the order page says the order is cancelled and offers no cancellation")

@@ -34,6 +34,10 @@ public final class BackDoor {
 
     private static final String JSON = "application/json";
     private static final Set<String> OPEN = Set.of("CREATED", "ASSIGNED", "IN_TRANSIT");
+    /** How long {@link #assigned} waits for a free robot: 20 tries, 3 s apart. */
+    private static final int DISPATCH_ATTEMPTS = 20;
+    private static final long DISPATCH_RETRY_MS = 3000;
+    private static final List<String> DELIVERY_FLOW = List.of("CREATED", "ASSIGNED", "IN_TRANSIT", "DELIVERED");
 
     private final Playwright playwright;
     private final String baseUrl;
@@ -110,13 +114,34 @@ public final class BackDoor {
      * dispatch again for an order that was left waiting.
      */
     public JsonObject assigned(JsonObject order) {
-        JsonObject assigned = hasRobot(order) ? order
-                : json(adminFor(order).post("/api/parcels/" + order.get("id").getAsLong() + "/dispatch"), 200);
-        if (!hasRobot(assigned)) {
-            throw new IllegalStateException("No robot was available for order " + order.get("trackingCode")
-                    + ": start the scenarios from a fresh stack (see README)");
+        JsonObject now = order;
+        for (int attempt = 0; !hasRobot(now); attempt++) {
+            if (attempt == DISPATCH_ATTEMPTS) {
+                throw new IllegalStateException("No robot was available for order " + order.get("trackingCode")
+                        + " after " + DISPATCH_ATTEMPTS + " tries: start the scenarios from a fresh stack (see README)");
+            }
+            if (attempt > 0) {
+                waitForARobot();
+            }
+            now = adminRead(order);
+            if (!hasRobot(now) && "CREATED".equals(now.get("status").getAsString())) {
+                now = json(adminFor(order).post("/api/parcels/" + order.get("id").getAsLong() + "/dispatch"), 200);
+            }
         }
-        return assigned;
+        return now;
+    }
+
+    /**
+     * Arranging, not asserting: where a fleet simulator drives the robots, one that just handed over an order is
+     * still riding back to its hub for a few seconds before it may take the next one.
+     */
+    private static void waitForARobot() {
+        try {
+            Thread.sleep(DISPATCH_RETRY_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     public static boolean hasRobot(JsonObject order) {
@@ -148,19 +173,55 @@ public final class BackDoor {
         Map<Long, JsonObject> open = openOrders(patient);
         open.keySet().removeAll(keep);
         for (String status : List.of("CREATED", "ASSIGNED")) {
-            open.values().stream().filter(o -> status.equals(o.get("status").getAsString())).forEach(o ->
-                    json(as(patient).post("/api/parcels/" + o.get("id").getAsLong() + "/cancel"), 200));
+            open.values().stream().filter(o -> status.equals(o.get("status").getAsString())).forEach(o -> {
+                APIResponse cancelled = as(patient).post("/api/parcels/" + o.get("id").getAsLong() + "/cancel");
+                // A fleet simulator may have picked the order up meanwhile (BR5): then it is delivered instead.
+                if (!cancelled.ok() && OPEN.contains(adminRead(o).get("status").getAsString())) {
+                    advanceTo(o, "DELIVERED");
+                }
+            });
         }
         open.values().stream().filter(o -> "IN_TRANSIT".equals(o.get("status").getAsString()))
-                .forEach(o -> changeStatus(o, "DELIVERED"));
+                .forEach(o -> advanceTo(o, "DELIVERED"));
     }
 
-    /** Moves the order on, as a robot or dispatch would (e.g. IN_TRANSIT when the robot picks it up). */
-    public JsonObject changeStatus(JsonObject order, String status) {
-        JsonObject body = new JsonObject();
-        body.addProperty("status", status);
-        return json(adminFor(order).patch("/api/parcels/" + order.get("id").getAsLong() + "/status",
-                RequestOptions.create().setHeader("Content-Type", JSON).setData(body.toString())), 200);
+    /**
+     * Moves an order that has a robot along the delivery flow up to {@code target}, as the robot reports it:
+     * picked up (IN_TRANSIT), then handed over (DELIVERED). Where a fleet simulator drives the robot, it may report
+     * a step first; that step is not reported twice. Returns the order as stored once it got there.
+     */
+    public JsonObject advanceTo(JsonObject order, String target) {
+        int goal = DELIVERY_FLOW.indexOf(target);
+        if (goal < DELIVERY_FLOW.indexOf("IN_TRANSIT")) {
+            throw new IllegalArgumentException("Only pickup and delivery are reported: " + target);
+        }
+        for (int step = 0; step < DELIVERY_FLOW.size() * 2; step++) {
+            JsonObject now = adminRead(order);
+            String status = now.get("status").getAsString();
+            int at = DELIVERY_FLOW.indexOf(status);
+            if (at < DELIVERY_FLOW.indexOf("ASSIGNED")) {
+                throw new IllegalStateException("Order " + order.get("trackingCode") + " is " + status
+                        + ", not on its way to " + target);
+            }
+            if (at >= goal) {
+                return now;
+            }
+            JsonObject body = new JsonObject();
+            body.addProperty("status", DELIVERY_FLOW.get(at + 1));
+            APIResponse moved = adminFor(order).patch("/api/parcels/" + order.get("id").getAsLong() + "/status",
+                    RequestOptions.create().setHeader("Content-Type", JSON).setData(body.toString()));
+            // 409: the simulator reported that step first; read the order again and go on from there.
+            if (!moved.ok() && moved.status() != 409) {
+                throw new IllegalStateException("Reporting " + body + " for order " + order.get("trackingCode")
+                        + " answered " + moved.status() + ": " + moved.text());
+            }
+        }
+        throw new IllegalStateException("Order " + order.get("trackingCode") + " did not reach " + target);
+    }
+
+    /** The order as its hospital's System Admin sees it now. */
+    public JsonObject adminRead(JsonObject order) {
+        return json(adminFor(order).get("/api/parcels/" + order.get("id").getAsLong()), 200);
     }
 
     /** A robot of the hospital, as its System Admin sees it. */
