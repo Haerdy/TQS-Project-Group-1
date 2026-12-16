@@ -62,4 +62,9 @@ public class PlatformPage {
         return page.locator(".stat").filter(new Locator.FilterOptions().setHas(
                 page.getByText(caption, new Page.GetByTextOptions().setExact(true))));
     }
+
+    /** The figure's number alone, without its caption, so that it can be matched whole. */
+    public Locator figureValue(String caption) {
+        return figure(caption).locator(".stat-n");
+    }
 }

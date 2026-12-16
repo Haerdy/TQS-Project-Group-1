@@ -1,5 +1,6 @@
 package com.tahelaev.e2e.support;
 
+import java.math.BigDecimal;
 import java.util.Arrays;
 
 /** Demo accounts seeded by docker/init.sql. They all sign in with {@link E2eConfig#PASSWORD}. */
@@ -41,13 +42,23 @@ public enum Persona {
     }
 
     public enum Hospital {
-        AVEIRO("11111111-1111-1111-1111-111111111111"),
-        COIMBRA("22222222-2222-2222-2222-222222222222");
+        AVEIRO("11111111-1111-1111-1111-111111111111", "Farmácia Hospitalar Central Aveiro", "1.50", "2.00", "10"),
+        COIMBRA("22222222-2222-2222-2222-222222222222", "Farmácia Geral HUC Coimbra", "1.75", "2.25", "10");
 
         public final String fleetId;
+        /** Where the hospital hands its orders to the robots (US06), as seeded in docker/init.sql. */
+        public final String pharmacy;
+        /** The hospital's price policy (BR7), as seeded in docker/init.sql: € per km, and its % of the medicines. */
+        public final BigDecimal kmRate;
+        public final BigDecimal refrigeratedKmRate;
+        public final BigDecimal parcelPercent;
 
-        Hospital(String fleetId) {
+        Hospital(String fleetId, String pharmacy, String kmRate, String refrigeratedKmRate, String parcelPercent) {
             this.fleetId = fleetId;
+            this.pharmacy = pharmacy;
+            this.kmRate = new BigDecimal(kmRate);
+            this.refrigeratedKmRate = new BigDecimal(refrigeratedKmRate);
+            this.parcelPercent = new BigDecimal(parcelPercent);
         }
 
         /** "Hospital Aveiro" or "Hospital Coimbra", as the features name them. */

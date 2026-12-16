@@ -8,6 +8,7 @@ import com.tahelaev.e2e.pages.NewOrderPage;
 import com.tahelaev.e2e.pages.OrderPage;
 import com.tahelaev.e2e.pages.OrdersPage;
 import com.tahelaev.e2e.support.BackDoor;
+import com.tahelaev.e2e.support.Br7;
 import com.tahelaev.e2e.support.Euro;
 import com.tahelaev.e2e.support.Medicine;
 import com.tahelaev.e2e.support.Persona;
@@ -16,7 +17,6 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
-import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Set;
@@ -28,6 +28,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Glue for features/us06_place_order.feature and features/us08_my_orders.feature. */
 public class OrderSteps {
+
+    /** The patient of features/us06_place_order.feature (see its Background). */
+    private static final Persona ME = Persona.MARIA_SILVA;
 
     private final NewOrderPage newOrder = new NewOrderPage(World.page());
     private final OrdersPage orders = new OrdersPage(World.page());
@@ -84,9 +87,10 @@ public class OrderSteps {
      */
     @When("the price is worked out for that destination")
     public void thePriceIsWorkedOutForThatDestination() {
-        double total = World.backDoor().priceQuote(Persona.MARIA_SILVA, cart, destination).get("total").getAsDouble();
-        assertThat(newOrder.routeDistance()).isVisible();
-        assertThat(newOrder.confirmButton()).containsText(Euro.amount(total));
+        JsonObject quote = World.backDoor().priceQuote(ME, cart, destination);
+        Br7 expected = Br7.assertQuoteFollowsBr7(quote, ME.hospital, cart);
+        assertThat(newOrder.routeDistance()).hasText("Route from the pharmacy: " + km(quote) + " km");
+        assertThat(newOrder.confirmButton()).containsText(Euro.amount(expected.total().doubleValue()));
     }
 
     @When("I remove {int} {string} from my cart")
@@ -116,17 +120,21 @@ public class OrderSteps {
         destination = address;
     }
 
-    /**
-     * The pickup point is the hospital's, as the server has it: it is data of the environment, not of the test,
-     * and a hospital without a pharmacy address is collected from at the hospital itself.
-     */
+    /** The hospital's pharmacy, as the hospital was set up (docker/init.sql), not merely what the server says. */
     @When("it will be collected at my hospital's pharmacy")
     public void itWillBeCollectedAt() {
-        assertThat(newOrder.pickupPoint()).hasText(World.backDoor().pickupPoint(Persona.MARIA_SILVA));
+        assertThat(newOrder.pickupPoint()).hasText(ME.hospital.pharmacy);
     }
 
+    /**
+     * The price on the button must be BR7's for the cart as it is now: waiting for it also keeps a price still
+     * showing for an earlier cart or destination from being taken for the one confirmed (US07).
+     */
     @When("I confirm the order at the price shown")
     public void iConfirmAtThePriceShown() {
+        String address = destination != null ? destination : ME.address;
+        Br7 expected = Br7.assertQuoteFollowsBr7(World.backDoor().priceQuote(ME, cart, address), ME.hospital, cart);
+        assertThat(newOrder.confirmButton()).containsText(Euro.amount(expected.total().doubleValue()));
         previewedTotal = newOrder.previewedTotal();
         newOrder.confirm();
     }
@@ -166,23 +174,18 @@ public class OrderSteps {
      */
     @Then("the price preview itemizes what the server quotes for my cart")
     public void thePricePreviewItemizesTheQuote() {
-        String address = destination != null ? destination : Persona.MARIA_SILVA.address;
-        JsonObject quote = World.backDoor().priceQuote(Persona.MARIA_SILVA, cart, address);
-        double medicines = quote.get("medicinesTotal").getAsDouble();
-        double transport = quote.get("transportCost").getAsDouble();
-        double hospitalFee = quote.get("hospitalFee").getAsDouble();
-        double platformFee = quote.get("platformFee").getAsDouble();
-        double total = quote.get("total").getAsDouble();
+        String address = destination != null ? destination : ME.address;
+        JsonObject quote = World.backDoor().priceQuote(ME, cart, address);
+        // The quote itself must follow BR7, or the page would only be checked against a wrong price.
+        Br7 expected = Br7.assertQuoteFollowsBr7(quote, ME.hospital, cart);
 
-        assertThat(newOrder.priceLine("Total")).containsText(Euro.amount(total));
-        assertThat(newOrder.priceLine("Medicines")).containsText(Euro.amount(medicines));
-        assertThat(newOrder.priceLine("Transport")).containsText(Euro.amount(transport));
-        assertThat(newOrder.priceLine("Transport"))
-                .containsText(BigDecimal.valueOf(quote.get("distanceKm").getAsDouble()).stripTrailingZeros()
-                        .toPlainString() + " km");
-        assertThat(newOrder.priceLine("Hospital fee")).containsText(Euro.amount(hospitalFee));
-        assertThat(newOrder.priceLine("Platform fee")).containsText(Euro.amount(platformFee));
-        assertEquals(total, medicines + transport + hospitalFee + platformFee, 0.011, "the parts add up to the total");
+        assertThat(newOrder.priceLine("Total")).containsText(Euro.amount(expected.total().doubleValue()));
+        assertThat(newOrder.priceLine("Medicines")).containsText(Euro.amount(expected.medicines().doubleValue()));
+        assertThat(newOrder.priceLine("Transport")).containsText(Euro.amount(expected.transport().doubleValue()));
+        assertThat(newOrder.priceLine("Transport")).containsText(km(quote) + " km");
+        assertThat(newOrder.priceLine("Transport")).containsText(Euro.amount(expected.kmRate().doubleValue()));
+        assertThat(newOrder.priceLine("Hospital fee")).containsText(Euro.amount(expected.hospitalFee().doubleValue()));
+        assertThat(newOrder.priceLine("Platform fee")).containsText(Euro.amount(expected.platformFee().doubleValue()));
     }
 
     /** BR3 is checked when the order is placed: nothing is stored for a refused order. */
@@ -217,9 +220,8 @@ public class OrderSteps {
      */
     @Then("the order is stored for me with those medicines and that destination, a total weight of {double} kg and the price I was shown")
     public void theOrderIsStored(double weightKg) {
-        Persona me = Persona.MARIA_SILVA;
+        Persona me = ME;
         JsonObject stored = World.backDoor().orderByTrackingCode(me, trackingCode);
-        String pickupPoint = World.backDoor().pickupPoint(me);
 
         Map<String, Integer> storedItems = new HashMap<>();
         for (JsonElement item : stored.getAsJsonArray("items")) {
@@ -234,11 +236,12 @@ public class OrderSteps {
                 () -> assertEquals(pickupCode, stored.get("pickupCode").getAsString(), "pickup code"),
                 () -> assertEquals(expectedItems, storedItems, "medicines"),
                 () -> assertEquals(destination, stored.get("deliveryAddress").getAsString(), "destination"),
-                () -> assertEquals(pickupPoint, stored.get("pickupAddress").getAsString(), "pickup point"),
+                () -> assertEquals(me.hospital.pharmacy, stored.get("pickupAddress").getAsString(), "pickup point"),
                 () -> assertEquals(weightKg, stored.get("weight").getAsDouble(), 0.001, "total weight"),
                 () -> assertEquals(previewedTotal,
                         stored.getAsJsonObject("deliveryCost").get("totalAmount").getAsDouble(), 0.005,
-                        "total price frozen at confirmation"));
+                        "total price frozen at confirmation"),
+                () -> Br7.assertStoredCostFollowsBr7(stored.getAsJsonObject("deliveryCost"), me.hospital, cart));
     }
 
     /** US09: dispatch runs when the order is placed, so the confirmed order already has its robot. */
@@ -298,5 +301,10 @@ public class OrderSteps {
     public void iSeeOneOrderButNotTheOther(String mine, String someoneElses) {
         assertThat(orders.row(arranged.get(mine).get("trackingCode").getAsString())).isVisible();
         assertThat(orders.row(arranged.get(someoneElses).get("trackingCode").getAsString())).hasCount(0);
+    }
+
+    /** A distance as the page writes it, e.g. "4.4" or "12". */
+    private static String km(JsonObject quote) {
+        return quote.get("distanceKm").getAsBigDecimal().stripTrailingZeros().toPlainString();
     }
 }

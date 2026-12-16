@@ -7,6 +7,7 @@ import com.tahelaev.e2e.pages.FleetPage;
 import com.tahelaev.e2e.pages.OrdersPage;
 import com.tahelaev.e2e.pages.PlatformPage;
 import com.tahelaev.e2e.pages.SignInPage;
+import com.tahelaev.e2e.support.Br7;
 import com.tahelaev.e2e.support.Euro;
 import com.tahelaev.e2e.support.Medicine;
 import com.tahelaev.e2e.support.Persona;
@@ -15,8 +16,10 @@ import io.cucumber.java.en.Given;
 import io.cucumber.java.en.Then;
 import io.cucumber.java.en.When;
 
+import java.math.BigDecimal;
 import java.time.YearMonth;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
@@ -42,6 +45,8 @@ public class PlatformSteps {
     private final String adminPassword = "e2e-" + suffix;
     private final String pharmacy = "E2E Pharmacy " + suffix;
     private YearMonth month;
+    private JsonObject reportBefore;
+    private JsonObject deliveredOrder;
 
     @When("I onboard a new hospital with its first System Admin")
     public void iOnboardANewHospital() {
@@ -101,32 +106,61 @@ public class PlatformSteps {
         arrangedOrder = World.backDoor().createOrder(Persona.named(persona), Map.of(Medicine.PARACETAMOL, 1));
     }
 
-    /** The report counts delivered orders only, so one goes all the way through (US12). */
+    /**
+     * The report counts delivered orders only, so one goes all the way through (US12). The month's report is read
+     * before and after, so that what this delivery adds to it can be checked whatever the month already held.
+     */
     @Given("Hospital Aveiro delivered an order this month")
     public void hospitalAveiroDeliveredAnOrder() {
+        month = YearMonth.now();
+        reportBefore = World.backDoor().monthlyReport(Persona.Hospital.AVEIRO, month.getYear(), month.getMonthValue());
         JsonObject order = World.backDoor().createOrder(Persona.MARIA_SILVA, Map.of(Medicine.PARACETAMOL, 2));
         order = World.backDoor().assigned(order);
         World.backDoor().changeStatus(order, "IN_TRANSIT");
-        World.backDoor().changeStatus(order, "DELIVERED");
+        deliveredOrder = World.backDoor().changeStatus(order, "DELIVERED");
+        assertEquals("DELIVERED", deliveredOrder.get("status").getAsString(), "precondition: the order was delivered");
     }
 
     @When("I generate the revenue report of {string} for this month")
     public void iGenerateTheReport(String hospitalName) {
-        month = YearMonth.now();
         platform.openRevenue();
         platform.generateReport(hospitalName, month.toString());
     }
 
-    /** The figures must be the ones the server computed for that hospital and month (US12). */
+    /**
+     * US12: the delivery adds one delivery and its platform fee to the month; its robot's monthly fee is charged once
+     * a month, so it is added only if that robot had not been used yet; the total is robot fees plus platform
+     * revenue. The page must show exactly that report.
+     */
     @Then("the report shows the robots used, robot fees, platform revenue and total of Hospital Aveiro")
     public void theReportShowsTheFigures() {
         JsonObject report = World.backDoor().monthlyReport(Persona.Hospital.AVEIRO, month.getYear(),
                 month.getMonthValue());
-        assertTrue(report.get("totalAmount").getAsDouble() > 0, "precondition: a report with something in it");
-        assertThat(platform.figure("robots used")).containsText(String.valueOf(report.get("robotsUsed").getAsInt()));
-        assertThat(platform.figure("robot fees")).containsText(Euro.amount(report.get("robotFees").getAsDouble()));
-        assertThat(platform.figure("platform % revenue"))
-                .containsText(Euro.amount(report.get("platformPercentageRevenue").getAsDouble()));
-        assertThat(platform.figure("total")).containsText(Euro.amount(report.get("totalAmount").getAsDouble()));
+        JsonObject cost = deliveredOrder.getAsJsonObject("deliveryCost");
+        int newRobots = report.get("robotsUsed").getAsInt() - reportBefore.get("robotsUsed").getAsInt();
+        BigDecimal robotFee = Br7.money(cost.get("platformRobotMonthlyFee").getAsBigDecimal());
+        assertAll("report of " + month,
+                () -> assertEquals(reportBefore.get("deliveries").getAsInt() + 1, report.get("deliveries").getAsInt(),
+                        "deliveries"),
+                () -> assertTrue(newRobots == 0 || newRobots == 1, "robots used grew by " + newRobots),
+                () -> assertTrue(Set.of(Br7.ROBOT_MONTHLY_FEE, Br7.REFRIGERATED_ROBOT_MONTHLY_FEE).contains(robotFee),
+                        "robot monthly fee frozen in the order: " + robotFee),
+                () -> assertEquals(money(reportBefore, "robotFees").add(robotFee.multiply(BigDecimal.valueOf(newRobots))),
+                        money(report, "robotFees"), "robot fees"),
+                () -> assertEquals(money(reportBefore, "platformPercentageRevenue").add(Br7.money(
+                        cost.get("platformFeeAmount").getAsBigDecimal())),
+                        money(report, "platformPercentageRevenue"), "platform % revenue"),
+                () -> assertEquals(money(report, "robotFees").add(money(report, "platformPercentageRevenue")),
+                        money(report, "totalAmount"), "total"));
+
+        assertThat(platform.figureValue("robots used")).hasText(String.valueOf(report.get("robotsUsed").getAsInt()));
+        assertThat(platform.figureValue("robot fees")).hasText(Euro.amount(report.get("robotFees").getAsDouble()));
+        assertThat(platform.figureValue("platform % revenue"))
+                .hasText(Euro.amount(report.get("platformPercentageRevenue").getAsDouble()));
+        assertThat(platform.figureValue("total")).hasText(Euro.amount(report.get("totalAmount").getAsDouble()));
+    }
+
+    private static BigDecimal money(JsonObject report, String field) {
+        return Br7.money(report.get(field).getAsBigDecimal());
     }
 }

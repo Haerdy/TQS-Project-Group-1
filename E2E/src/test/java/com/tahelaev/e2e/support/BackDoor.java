@@ -94,11 +94,6 @@ public final class BackDoor {
         return items;
     }
 
-    /** Where the patient's hospital hands its orders to the robots, as her session carries it (US02, US06). */
-    public String pickupPoint(Persona patient) {
-        return json(as(patient).get("/api/auth/me"), 200).get("pickupAddress").getAsString();
-    }
-
     /** The patient's order with that tracking code, as she sees it. */
     public JsonObject orderByTrackingCode(Persona patient, String trackingCode) {
         JsonObject tracked = json(as(patient).get("/api/parcels/track/" + trackingCode), 200);
