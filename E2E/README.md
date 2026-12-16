@@ -2,7 +2,9 @@
 
 Browser tests of the web UI for the core use cases (practice T4), written as Gherkin scenarios and run with
 Cucumber and [Playwright for Java](https://playwright.dev/java/). They live apart from the backend build, so they
-never run on every push: they need the whole stack already running.
+do not run as part of the backend build, which uses an isolated PostgreSQL service. The CI workflow runs them on
+pushes to `dev`, after deploying the dev stack, against its frontend at `http://deti-tqs-18:8081` (which proxies
+`/api` to the dev backend). Pull requests and pushes to other branches do not run this dev-environment job.
 
 ## Run
 
@@ -65,7 +67,8 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
 - **Isolation.** Every scenario gets a new browser context (no signed-in persona or local storage carried over)
   and creates its own orders, identified by their tracking codes, so scenarios do not depend on their order.
   An order takes a robot as soon as it is placed (US09), so after every scenario `World` cancels (or delivers)
-  the orders it left open and their robots are free again. Robots and hospitals the scenarios create stay, so
-  recreate the stack (`down -v`, then `up`) before every run.
+  the orders it left open and their robots are free again. Robots, hospitals, and users created by scenarios are
+  not removed automatically. The local Compose instructions below use a dedicated database that can be recreated;
+  the dev CI job deliberately targets the persistent dev stack, so E2E-created records can remain there between runs.
 - **Tags** link each scenario to its user story and business rules (`@US06`, `@BR4`, …) for Xray; every
   scenario here also carries `@e2e`.
