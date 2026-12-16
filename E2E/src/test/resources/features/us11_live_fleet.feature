@@ -20,6 +20,7 @@ Feature: Watch the fleet and act on alerts in the web app
     Given one of my hospital's robots is on its way with an order
     When I pause that robot
     Then the fleet shows it as paused, with a way to resume it
+    And while it is paused it stays where it is and its order makes no progress
     When I resume it
     Then the fleet shows it on its way again
 

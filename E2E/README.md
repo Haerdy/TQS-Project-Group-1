@@ -65,7 +65,19 @@ Watch a run: `./mvnw verify -De2e.headless=false -De2e.slowMo=500`. Run one feat
 - **Isolation.** Every scenario gets a new browser context (no signed-in persona or local storage carried over)
   and creates its own orders, identified by their tracking codes, so scenarios do not depend on their order.
   An order takes a robot as soon as it is placed (US09), so after every scenario `World` cancels (or delivers)
-  the orders it left open and their robots are free again. Robots and hospitals the scenarios create stay, so
-  recreate the stack (`down -v`, then `up`) before every run.
+  the orders it left open and their robots are free again. Robots the scenarios register are named `E2E-…` and
+  reused by later runs: one never activated is kept for the next scenario that needs one, one that was activated
+  is taken out of service (or retired, once it raised an alert). So a run against a shared stack such as dev adds
+  at most one robot. Hospitals and patients the scenarios create stay; for a clean slate, recreate the test stack
+  (`down -v`, then `up`).
+- **A fleet simulator may drive the robots.** Where one runs (TG-20), Hospital Aveiro's robots leave, ride and
+  deliver on their own, so the scenarios never assume an order stays where they put it: `BackDoor.advanceTo`
+  reports only the steps the simulator has not taken, and a scenario that must hold an order before pickup
+  (cancellation, BR5) runs in Hospital Coimbra, whose robots are not simulated. A paused robot is watched for a few
+  seconds to check that it really stopped (US11).
+- **The server's word is not the expected value.** Prices are worked out by the tests from BR7 and the price
+  policies seeded in `docker/init.sql` (`support/Br7`); only the route's length comes from the server. The pickup
+  point must be the hospital's seeded pharmacy, and the revenue report must grow by exactly what the delivered
+  order adds. A stack whose data drifted from the seed fails these checks on purpose.
 - **Tags** link each scenario to its user story and business rules (`@US06`, `@BR4`, …) for Xray; every
   scenario here also carries `@e2e`.

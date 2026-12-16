@@ -4,8 +4,10 @@ Feature: Cancel my order in the web app
   I want to cancel an order until a robot picks it up
   So that I do not receive medication I no longer need
 
+  # Ana Pereira's hospital (Coimbra) is not run by the fleet simulator, so her assigned orders wait for the
+  # scenario to report the pickup instead of leaving at once.
   Background:
-    Given I am signed in as "Maria Silva"
+    Given I am signed in as "Ana Pereira"
 
   @US08 @BR5
   Scenario: Cancel an order that is still waiting for a robot
