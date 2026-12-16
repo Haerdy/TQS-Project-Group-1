@@ -41,15 +41,13 @@ public enum Persona {
     }
 
     public enum Hospital {
-        AVEIRO("11111111-1111-1111-1111-111111111111", "Farmácia Hospitalar Central Aveiro"),
-        COIMBRA("22222222-2222-2222-2222-222222222222", "Farmácia Geral HUC Coimbra");
+        AVEIRO("11111111-1111-1111-1111-111111111111"),
+        COIMBRA("22222222-2222-2222-2222-222222222222");
 
         public final String fleetId;
-        public final String pharmacy;
 
-        Hospital(String fleetId, String pharmacy) {
+        Hospital(String fleetId) {
             this.fleetId = fleetId;
-            this.pharmacy = pharmacy;
         }
 
         /** "Hospital Aveiro" or "Hospital Coimbra", as the features name them. */

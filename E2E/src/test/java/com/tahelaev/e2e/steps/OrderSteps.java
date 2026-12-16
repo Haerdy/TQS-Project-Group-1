@@ -24,7 +24,6 @@ import java.util.Set;
 import static com.microsoft.playwright.assertions.PlaywrightAssertions.assertThat;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Glue for features/us06_place_order.feature and features/us08_my_orders.feature. */
@@ -37,7 +36,6 @@ public class OrderSteps {
     private final Map<Medicine, Integer> cart = new HashMap<>();
     private double previewedTotal;
     private String destination;
-    private String priorRoute;
     private Set<Long> openBeforeConfirming;
     private String trackingCode;
     private String pickupCode;
@@ -73,28 +71,22 @@ public class OrderSteps {
         iAddToMyCart(secondQuantity, second);
     }
 
-    /**
-     * With medicines in the cart, the destination already filled in (the patient's address) is being priced: wait
-     * for that price first, so that a later step can tell it from the new destination's.
-     */
     @When("I have it delivered to {string}")
     public void iHaveItDeliveredTo(String address) {
-        if (!cart.isEmpty()) {
-            assertThat(newOrder.routeDistance()).isVisible();
-            priorRoute = newOrder.routeDistance().innerText();
-        }
         destination = address;
         newOrder.deliverTo(address);
     }
 
     /**
      * The page prices a destination only once the field loses focus, so the price on the confirm button may still
-     * be the previous destination's for a moment: wait for the route to the new one first (US07, BR7).
+     * be the previous destination's for a moment: wait until it shows what the server quotes for the new one
+     * (US07, BR7). Two destinations may well be the same distance away, so the route alone cannot tell them apart.
      */
     @When("the price is worked out for that destination")
     public void thePriceIsWorkedOutForThatDestination() {
-        assertNotNull(priorRoute, "precondition: a destination was priced before this one");
-        assertThat(newOrder.routeDistance()).not().hasText(priorRoute);
+        double total = World.backDoor().priceQuote(Persona.MARIA_SILVA, cart, destination).get("total").getAsDouble();
+        assertThat(newOrder.routeDistance()).isVisible();
+        assertThat(newOrder.confirmButton()).containsText(Euro.amount(total));
     }
 
     @When("I remove {int} {string} from my cart")
@@ -124,9 +116,13 @@ public class OrderSteps {
         destination = address;
     }
 
-    @When("it will be collected at my hospital's pharmacy {string}")
-    public void itWillBeCollectedAt(String pharmacy) {
-        assertThat(newOrder.pickupPoint()).hasText(pharmacy);
+    /**
+     * The pickup point is the hospital's, as the server has it: it is data of the environment, not of the test,
+     * and a hospital without a pharmacy address is collected from at the hospital itself.
+     */
+    @When("it will be collected at my hospital's pharmacy")
+    public void itWillBeCollectedAt() {
+        assertThat(newOrder.pickupPoint()).hasText(World.backDoor().pickupPoint(Persona.MARIA_SILVA));
     }
 
     @When("I confirm the order at the price shown")
@@ -223,6 +219,7 @@ public class OrderSteps {
     public void theOrderIsStored(double weightKg) {
         Persona me = Persona.MARIA_SILVA;
         JsonObject stored = World.backDoor().orderByTrackingCode(me, trackingCode);
+        String pickupPoint = World.backDoor().pickupPoint(me);
 
         Map<String, Integer> storedItems = new HashMap<>();
         for (JsonElement item : stored.getAsJsonArray("items")) {
@@ -237,7 +234,7 @@ public class OrderSteps {
                 () -> assertEquals(pickupCode, stored.get("pickupCode").getAsString(), "pickup code"),
                 () -> assertEquals(expectedItems, storedItems, "medicines"),
                 () -> assertEquals(destination, stored.get("deliveryAddress").getAsString(), "destination"),
-                () -> assertEquals(me.hospital.pharmacy, stored.get("pickupAddress").getAsString(), "pickup point"),
+                () -> assertEquals(pickupPoint, stored.get("pickupAddress").getAsString(), "pickup point"),
                 () -> assertEquals(weightKg, stored.get("weight").getAsDouble(), 0.001, "total weight"),
                 () -> assertEquals(previewedTotal,
                         stored.getAsJsonObject("deliveryCost").get("totalAmount").getAsDouble(), 0.005,
