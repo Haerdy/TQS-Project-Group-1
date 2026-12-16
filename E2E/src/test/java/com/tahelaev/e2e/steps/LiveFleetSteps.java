@@ -5,6 +5,7 @@ import com.microsoft.playwright.options.AriaRole;
 import com.tahelaev.e2e.pages.AlertsPage;
 import com.tahelaev.e2e.pages.FleetPage;
 import com.tahelaev.e2e.support.Medicine;
+import com.tahelaev.e2e.support.BackDoor;
 import com.tahelaev.e2e.support.Persona;
 import com.tahelaev.e2e.support.World;
 import io.cucumber.java.en.Given;
@@ -34,9 +35,17 @@ public class LiveFleetSteps {
 
     @Given("an active robot of my hospital reports a battery of {int} %")
     public void anActiveRobotReportsABatteryOf(int battery) {
-        robotName = "E2E-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
-        String id = World.backDoor().registerRobot(MY_HOSPITAL, robotName, "STANDARD", 10).get("id").getAsString();
-        World.backDoor().changeLifecycle(MY_HOSPITAL, id, "ACTIVE");
+        // An activated robot an earlier scenario left takes no orders while out of service; reuse it if there is one.
+        JsonObject robot = World.backDoor().activatedTestRobotWithoutAlerts(MY_HOSPITAL);
+        if (robot == null) {
+            robotName = BackDoor.TEST_ROBOT_PREFIX + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+            robot = World.backDoor().registerRobot(MY_HOSPITAL, robotName, "STANDARD", 10);
+        }
+        robotName = robot.get("name").getAsString();
+        String id = robot.get("id").getAsString();
+        if (!"ACTIVE".equals(robot.get("lifecycle").getAsString())) {
+            World.backDoor().changeLifecycle(MY_HOSPITAL, id, "ACTIVE");
+        }
         World.backDoor().reportBattery(MY_HOSPITAL, id, battery);
     }
 

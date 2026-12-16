@@ -9,6 +9,7 @@ import com.microsoft.playwright.APIResponse;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.RequestOptions;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -27,6 +28,9 @@ import java.util.Set;
  * next one fewer free robots: {@link World} finishes them after every scenario.
  */
 public final class BackDoor {
+
+    /** The name every robot a scenario registers starts with, so that the hooks can remove them afterwards. */
+    public static final String TEST_ROBOT_PREFIX = "E2E-";
 
     private static final String JSON = "application/json";
     private static final Set<String> OPEN = Set.of("CREATED", "ASSIGNED", "IN_TRANSIT");
@@ -192,6 +196,64 @@ public final class BackDoor {
             }
         }
         return null;
+    }
+
+    /**
+     * A robot an earlier scenario registered and nobody activated, or null if there is none: a scenario that
+     * needs such a robot takes it rather than register another one (US03).
+     */
+    public JsonObject registeredTestRobot(Persona.Hospital hospital) {
+        return testRobots(hospital).stream()
+                .filter(robot -> "REGISTERED".equals(robot.get("lifecycle").getAsString()))
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * A robot an earlier scenario activated and that never raised an alert, or null if there is none. One that
+     * did is left out: its old alerts would be mistaken for the scenario's own.
+     */
+    public JsonObject activatedTestRobotWithoutAlerts(Persona.Hospital hospital) {
+        return testRobots(hospital).stream()
+                .filter(robot -> Set.of("ACTIVE", "OUT_OF_SERVICE").contains(robot.get("lifecycle").getAsString()))
+                .filter(robot -> alertMentioning(hospital, robot.get("name").getAsString()) == null)
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * Puts the robots the scenarios registered (named with {@link #TEST_ROBOT_PREFIX}) away for the next scenario,
+     * so that runs reuse them instead of filling the hospital with new ones. One never activated is kept as it is.
+     * One that was activated is taken out of service, so that it takes no orders, unless it raised an alert: no
+     * scenario can use it again, and it is retired. Run once the scenario's orders are finished, so that none of
+     * them still carries an order.
+     */
+    public void putAwayTestRobots(Persona.Hospital hospital) {
+        for (JsonObject robot : testRobots(hospital)) {
+            String id = robot.get("id").getAsString();
+            String lifecycle = robot.get("lifecycle").getAsString();
+            if (!Set.of("ACTIVE", "OUT_OF_SERVICE").contains(lifecycle)) {
+                continue;
+            }
+            if (alertMentioning(hospital, robot.get("name").getAsString()) != null) {
+                changeLifecycle(hospital, id, "RETIRED");
+            } else if ("ACTIVE".equals(lifecycle)) {
+                changeLifecycle(hospital, id, "OUT_OF_SERVICE");
+            }
+        }
+    }
+
+    private List<JsonObject> testRobots(Persona.Hospital hospital) {
+        APIResponse response = as(Persona.adminOf(hospital)).get("/api/robots/fleet/" + hospital.fleetId);
+        if (response.status() != 200) {
+            throw new IllegalStateException("Listing robots answered " + response.status() + ": " + response.text());
+        }
+        List<JsonObject> robots = new ArrayList<>();
+        for (var element : JsonParser.parseString(response.text()).getAsJsonArray()) {
+            JsonObject robot = element.getAsJsonObject();
+            if (robot.get("name").getAsString().startsWith(TEST_ROBOT_PREFIX)) {
+                robots.add(robot);
+            }
+        }
+        return robots;
     }
 
     /** Moves the robot to another lifecycle state, as its System Admin would (US04). */
