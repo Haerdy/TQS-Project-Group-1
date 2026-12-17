@@ -3,8 +3,9 @@
 Browser tests of the web UI for the core use cases (practice T4), written as Gherkin scenarios and run with
 Cucumber and [Playwright for Java](https://playwright.dev/java/). They live apart from the backend build, so they
 do not run as part of the backend build, which uses an isolated PostgreSQL service. The CI workflow runs them on
-pushes to `dev`, after deploying the dev stack, against its frontend at `http://deti-tqs-18:8081` (which proxies
-`/api` to the dev backend). Pull requests and pushes to other branches do not run this dev-environment job.
+pushes to `dev`, after deploying the dev stack and running its performance checks, against the dev frontend at
+`http://deti-tqs-18:8081` (which proxies `/api` to the dev backend). Pull requests and pushes to other branches
+do not run this dev-environment job.
 
 ## Run
 

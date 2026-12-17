@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  # Let a dev E2E run finish so its scenario cleanup can complete.
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -167,6 +168,7 @@ jobs:
             performance/k6-pipeline/slo5-fleet-alerts.js; do
             k6 run "$script" || status=1
           done
+          exit "$status"
 
   dev-e2e:
     name: Dev end-to-end tests
@@ -216,7 +218,7 @@ jobs:
         working-directory: E2E
         run: |
           chmod +x mvnw
-          ./mvnw -B exec:java -Dexec.args="install chromium"
+          ./mvnw -B exec:java -Dexec.args="install --with-deps chromium"
 
       - name: Run E2E scenarios against dev
         working-directory: E2E
