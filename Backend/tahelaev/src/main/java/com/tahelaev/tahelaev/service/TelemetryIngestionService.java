@@ -70,7 +70,7 @@ public class TelemetryIngestionService {
             DispatchService dispatchService,
             RobotService robotService,
             FleetLiveUpdatePublisher liveUpdatePublisher,
-            @Qualifier @Lazy FleetCommandPort fleetCommandPort
+            @Lazy FleetCommandPort fleetCommandPort
     ) {
         this.robotRepository = robotRepository;
         this.parcelRepository = parcelRepository;
