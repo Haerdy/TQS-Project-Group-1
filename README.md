@@ -29,7 +29,7 @@ All team members act as **Developers** (implementing and testing user stories), 
 | **CI/CD Pipeline (GitHub Actions)** | [CI Workflows](https://github.com/Haerdy/TQS-Project-Group-1/actions/workflows/ci.yml) |
 | **Jira Backlog** | [Jira](https://tqs-group1.atlassian.net) |
 | **Deployed Application** | [http://deti-tqs-18](http://deti-tqs-18) |
-| **API Documentation** | *(Add Swagger / OpenAPI link)* |
+| **API Documentation** | [Swagger UI (deployed)](http://deti-tqs-18/swagger-ui/index.html) · Local: `http://localhost:8080/swagger-ui/index.html` (`/v3/api-docs`, `/v3/api-docs.yaml`) |
 | **Observability Dashboard** | *(Add Grafana / Prometheus / Actuator link)* |
 | **Project Documentation** | [`docs/`](docs/) folder |
 
@@ -198,6 +198,7 @@ docker compose up --build
 
 - **Frontend (Web UI):** `http://localhost`
 - **Backend (REST API):** `http://localhost:8080`
+- **Swagger UI (OpenAPI):** `http://localhost/swagger-ui/index.html` (or `http://localhost:8080/swagger-ui/index.html`; raw spec at `/v3/api-docs` and `/v3/api-docs.yaml`)
 - **PostgreSQL:** `localhost:5432` (`tahelaev_db`)
 
 > **Demo accounts** (seeded by [`docker/init.sql`](docker/init.sql), all using the password `password`):
