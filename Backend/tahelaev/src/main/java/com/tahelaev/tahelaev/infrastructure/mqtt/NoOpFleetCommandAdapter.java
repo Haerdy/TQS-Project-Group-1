@@ -23,6 +23,16 @@ public class NoOpFleetCommandAdapter implements FleetCommandPort {
     }
 
     @Override
+    public void sendPauseCommand(UUID fleetId, UUID vehicleId) {
+        log.debug("MQTT disabled - ignoring pause command for vehicle {} in fleet {}", vehicleId, fleetId);
+    }
+
+    @Override
+    public void sendResumeCommand(UUID fleetId, UUID vehicleId) {
+        log.debug("MQTT disabled - ignoring resume command for vehicle {} in fleet {}", vehicleId, fleetId);
+    }
+
+    @Override
     public void sendRepairCommand(UUID fleetId, UUID vehicleId) {
         log.debug("MQTT disabled - ignoring repair command for vehicle {} in fleet {}", vehicleId, fleetId);
     }

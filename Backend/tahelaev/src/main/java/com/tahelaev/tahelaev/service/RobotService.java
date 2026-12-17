@@ -21,12 +21,15 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -72,6 +75,10 @@ public class RobotService {
     private final ParcelRepository parcelRepository;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
     private final Clock clock;
+
+    @Lazy
+    @Autowired(required = false)
+    private FleetCommandPort fleetCommandPort;
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {
@@ -254,6 +261,13 @@ public class RobotService {
             robot.setStatus(RobotStatus.PAUSED);
             robot.setPausedAt(LocalDateTime.now(clock));
             robot = robotRepository.save(robot);
+            if (fleetCommandPort != null && robot.getFleet() != null) {
+                try {
+                    fleetCommandPort.sendPauseCommand(robot.getFleet().getId(), robot.getId());
+                } catch (Exception ex) {
+                    log.debug("Could not send pause command for robot {}: {}", robot.getId(), ex.getMessage());
+                }
+            }
             RobotDto dto = toDto(robot);
             if (robot.getFleet() != null) {
                 liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "robot-paused", dto);
@@ -294,6 +308,13 @@ public class RobotService {
             robot.setPausedAt(null);
             robot.setStatus(RobotStatus.EN_ROUTE);
             robot = robotRepository.save(robot);
+            if (fleetCommandPort != null && robot.getFleet() != null) {
+                try {
+                    fleetCommandPort.sendResumeCommand(robot.getFleet().getId(), robot.getId());
+                } catch (Exception ex) {
+                    log.debug("Could not send resume command for robot {}: {}", robot.getId(), ex.getMessage());
+                }
+            }
             RobotDto dto = toDto(robot);
             if (robot.getFleet() != null) {
                 liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "robot-resumed", dto);

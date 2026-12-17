@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Alert, Card, Empty, StatusBadge, pretty, useLoad } from '../components/ui';
 
@@ -16,6 +16,7 @@ export default function Fleet({ user, readOnly = false }) {
   const [showForm, setShowForm] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [liveRobots, setLiveRobots] = useState(null);
+  const maxProgressByRobotRef = useRef({});
 
   const { data, error, loading, reload } = useLoad(
     () => api.robots(user.fleetId, filters),
@@ -54,6 +55,22 @@ export default function Fleet({ user, readOnly = false }) {
     } catch (err) {
       setActionError(err.message);
     }
+  };
+
+  const getStabilizedDistance = (robot) => {
+    const raw = Math.max(0, robot.routeDistanceTraveledKm ?? 0);
+    const parcelKey = `${robot.id}:${robot.currentParcelId ?? 'none'}`;
+    const prevMax = maxProgressByRobotRef.current[parcelKey] ?? 0;
+
+    if (robot.currentParcelId == null) {
+      return raw;
+    }
+    if (robot.status === 'PAUSED') {
+      return prevMax > 0 ? prevMax : raw;
+    }
+    const nextMax = Math.max(prevMax, raw);
+    maxProgressByRobotRef.current[parcelKey] = nextMax;
+    return nextMax;
   };
 
   const robots = (liveRobots || []).filter((r) => {
@@ -136,7 +153,11 @@ export default function Fleet({ user, readOnly = false }) {
                     <td>
                       <StatusBadge status={r.status} />
                       {r.routeTotalDistanceKm > 0 && (r.status === 'EN_ROUTE' || r.status === 'PAUSED') && (
-                        <RouteProgress traveled={r.routeDistanceTraveledKm} total={r.routeTotalDistanceKm} />
+                        <RouteProgress
+                          traveled={getStabilizedDistance(r)}
+                          total={r.routeTotalDistanceKm}
+                          paused={r.status === 'PAUSED'}
+                        />
                       )}
                     </td>
                     <td><Battery value={r.battery} /></td>
@@ -180,13 +201,19 @@ export default function Fleet({ user, readOnly = false }) {
   );
 }
 
-function RouteProgress({ traveled, total }) {
+function RouteProgress({ traveled, total, paused = false }) {
   const done = Math.max(0, traveled ?? 0);
   const pct = Math.min(100, Math.round((done / total) * 100));
   return (
     <div style={{ marginTop: '0.35rem', minWidth: '120px' }} title={`${done.toFixed(2)} / ${total.toFixed(2)} km (${pct}%)`}>
       <div className="battery-track" style={{ width: '100%' }}>
-        <div className="battery-fill ok" style={{ width: `${pct}%`, transition: 'width 0.4s ease-out' }} />
+        <div
+          className="battery-fill ok"
+          style={{
+            width: `${pct}%`,
+            transition: paused ? 'none' : 'width 0.4s ease-out',
+          }}
+        />
       </div>
       <div className="muted small" style={{ marginTop: '0.15rem' }}>
         {done.toFixed(2)} / {total.toFixed(2)} km ({pct}%)

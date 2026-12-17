@@ -111,6 +111,9 @@ public class TelemetryIngestionService {
     }
 
     private void advanceParcelLifecycleIfNeeded(Robot robot, VehicleTelemetry telemetry) {
+        if (robot.getStatus() == RobotStatus.PAUSED) {
+            return;
+        }
         Parcel parcel = robot.getCurrentParcel();
         if (parcel == null) {
             return;

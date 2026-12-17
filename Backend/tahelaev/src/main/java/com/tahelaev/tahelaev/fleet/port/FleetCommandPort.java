@@ -13,6 +13,10 @@ public interface FleetCommandPort {
 
     void sendLockCommand(UUID fleetId, UUID vehicleId);
 
+    void sendPauseCommand(UUID fleetId, UUID vehicleId);
+
+    void sendResumeCommand(UUID fleetId, UUID vehicleId);
+
     void sendRepairCommand(UUID fleetId, UUID vehicleId);
 
     void sendPingCommand(UUID fleetId, UUID vehicleId);

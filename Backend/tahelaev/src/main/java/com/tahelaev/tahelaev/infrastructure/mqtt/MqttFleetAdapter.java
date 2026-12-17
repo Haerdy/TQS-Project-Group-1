@@ -137,6 +137,16 @@ public class MqttFleetAdapter implements FleetCommandPort {
     }
 
     @Override
+    public void sendPauseCommand(UUID fleetId, UUID vehicleId) {
+        publishCommand(fleetId, vehicleId, "pause");
+    }
+
+    @Override
+    public void sendResumeCommand(UUID fleetId, UUID vehicleId) {
+        publishCommand(fleetId, vehicleId, "resume");
+    }
+
+    @Override
     public void sendRepairCommand(UUID fleetId, UUID vehicleId) {
         publishCommand(fleetId, vehicleId, "repair");
     }

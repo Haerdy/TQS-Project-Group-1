@@ -89,11 +89,11 @@ public class TrackAndCancelSteps {
                 .baseKmFee(1.50f).refrigeratedKmFee(2.00f).parcelPercentFee(10f).fleet(newFleet).build());
         fleet = fleetRepository.save(newFleet);
         me = endUser();
-        // Active, so the order passes BR3/BR4, but charging, so automatic dispatch (US09) leaves it CREATED
+        // Active, so the order passes BR3/BR4, but offline, so automatic dispatch (US09) leaves it CREATED
         // and each scenario can move it through the statuses it is about.
         robotRepository.save(Standard.builder()
                 .name("R-01").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0)
-                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.CHARGING).fleet(fleet).build());
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.OFFLINE).fleet(fleet).build());
 
         CatalogueFixture.put(medicineRepository, "Paracetamol 500 mg", 3.5, 0.1, false);
         // Placed through the API, so its history starts with CREATED exactly as in production.
@@ -191,15 +191,25 @@ public class TrackAndCancelSteps {
         ParcelStatus target = parcelStatus(orderStatus);
         myOrder.setStatus(target);
         if (target == ParcelStatus.ASSIGNED) {
-            robot = robotRepository.save(Standard.builder()
-                    .name("R-02").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0)
-                    .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE).fleet(fleet).build());
-            myOrder.setRobot(robot);
+            if (myOrder.getRobot() != null) {
+                robot = myOrder.getRobot();
+                robot.setStatus(RobotStatus.EN_ROUTE);
+            } else {
+                robot = robotRepository.save(Standard.builder()
+                        .name("R-02").maxWeight(10f).maxSpeedKm(6f).cargoSpaceLiters(20.0)
+                        .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE).fleet(fleet).build());
+                myOrder.setRobot(robot);
+            }
+        } else if (myOrder.getRobot() != null) {
+            Robot previous = myOrder.getRobot();
+            previous.setCurrentParcel(null);
+            previous.setCurWeight(0f);
+            robotRepository.saveAndFlush(previous);
         }
-        myOrder = parcelRepository.save(myOrder);
+        myOrder = parcelRepository.saveAndFlush(myOrder);
         if (robot != null) {
             robot.setCurrentParcel(myOrder);
-            robot = robotRepository.save(robot);
+            robot = robotRepository.saveAndFlush(robot);
         }
     }
 

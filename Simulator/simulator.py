@@ -40,6 +40,7 @@ class VehicleState:
         self.id = vid
         self.battery = float(battery)
         self.lock_state = "locked"
+        self.paused = False
         self.hub_id: str | None = hub["id"]
         self.lat = float(hub["position"]["lat"])
         self.lon = float(hub["position"]["lon"])
@@ -118,6 +119,7 @@ class FleetSimulator:
     def _start_trip(self, v: VehicleState, auto: bool):
         dest = self._pick_other_hub(v.hub_id)
         v.lock_state = "unlocked"
+        v.paused = False
         if dest:
             v.dest_hub = dest
             v.hub_id = None
@@ -125,6 +127,9 @@ class FleetSimulator:
             v.auto_trip = auto
 
     def step_vehicle(self, v: VehicleState):
+        if v.paused:
+            return
+
         dt_min = self.interval / 60.0
         dt_hours = self.interval / 3600.0
 
@@ -192,6 +197,21 @@ class FleetSimulator:
 
             if action == "ping":
                 self.publish_response(vehicle_id, command_id, "COMPLETED")
+            elif action == "pause":
+                v.paused = True
+                v.speed_kmh = 0.0
+                print(f"[Simulator] Vehicle {vehicle_id} paused at ({v.lat:.6f}, {v.lon:.6f})", flush=True)
+                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                self.publish_telemetry(v)
+            elif action == "resume":
+                if v.fault_code is not None:
+                    self.publish_response(vehicle_id, command_id, "REJECTED", "VEHICLE_FAULT")
+                    return
+                v.paused = False
+                v.speed_kmh = self.ride_speed_kmh if v.dest_hub is not None else 0.0
+                print(f"[Simulator] Vehicle {vehicle_id} resumed -> heading to {v.dest_hub['id'] if v.dest_hub else 'none'}", flush=True)
+                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                self.publish_telemetry(v)
             elif action == "unlock":
                 if v.fault_code is not None:
                     self.publish_response(vehicle_id, command_id, "REJECTED", "VEHICLE_FAULT")

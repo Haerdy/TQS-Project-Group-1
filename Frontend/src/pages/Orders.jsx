@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Alert, Card, Empty, StatusBadge, dateTime, euro, useLoad } from '../components/ui';
 
@@ -115,6 +115,11 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
   const [robot, setRobot] = useState(null);
   const [error, setError] = useState(null);
   const [busy, setBusy] = useState(false);
+  const maxTraveledRef = useRef(0);
+
+  useEffect(() => {
+    maxTraveledRef.current = 0;
+  }, [initial.id]);
 
   // The server pushes every status change and live robot telemetry via SSE, so the page updates in real time (US08 / SLO6).
   useEffect(() => {
@@ -122,7 +127,7 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
     refresh();
     return api.watchOrder(initial.id, (payload, eventName) => {
       if (eventName === 'robot-telemetry' && payload?.id) {
-        setRobot(payload);
+        setRobot((prev) => (prev?.status === 'PAUSED' && payload?.status !== 'PAUSED' ? payload : payload));
       } else {
         refresh();
       }
@@ -176,11 +181,22 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
     (order.statusHistory || []).filter((change) => change.status === status).pop()?.changedAt;
   const offFlow = step === -1;
 
+  const isPaused = robot?.status === 'PAUSED';
   const totalDistanceKm = robot?.routeTotalDistanceKm ?? c.distanceKm ?? 0;
-  const traveledDistanceKm =
-    order.status === 'DELIVERED'
-      ? totalDistanceKm
-      : Math.max(0, robot?.routeDistanceTraveledKm ?? 0);
+
+  let traveledDistanceKm;
+  if (order.status === 'DELIVERED') {
+    traveledDistanceKm = totalDistanceKm;
+  } else if (isPaused) {
+    traveledDistanceKm = maxTraveledRef.current;
+  } else {
+    const rawTraveled = Math.max(0, robot?.routeDistanceTraveledKm ?? 0);
+    if (robot?.currentParcelId === order.id || robot?.currentParcelId == null) {
+      maxTraveledRef.current = Math.max(maxTraveledRef.current, rawTraveled);
+    }
+    traveledDistanceKm = maxTraveledRef.current;
+  }
+
   const distancePct =
     totalDistanceKm > 0
       ? Math.min(100, Math.round((traveledDistanceKm / totalDistanceKm) * 100))
@@ -243,7 +259,10 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
                 <div className="battery-track" style={{ width: '100%', marginTop: '0.25rem' }}>
                   <div
                     className="battery-fill ok"
-                    style={{ width: `${distancePct}%`, transition: 'width 0.4s ease-out' }}
+                    style={{
+                      width: `${distancePct}%`,
+                      transition: isPaused ? 'none' : 'width 0.4s ease-out',
+                    }}
                   />
                 </div>
               </div>
