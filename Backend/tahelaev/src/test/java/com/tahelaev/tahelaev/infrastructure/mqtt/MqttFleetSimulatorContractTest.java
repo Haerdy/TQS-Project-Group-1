@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.infrastructure.mqtt;
 
+import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
@@ -18,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
@@ -26,6 +28,10 @@ import java.time.Instant;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 
 @SpringBootTest
 @Transactional
@@ -126,6 +132,18 @@ class MqttFleetSimulatorContractTest {
     }
 
     @Test
+    void telemetryMessage_handlesMissingPositionAndDiscardsInvalidPayload() {
+        String withoutPosition = String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"batteryPercent\":75.0,\"lockState\":\"locked\",\"hubId\":\"hub-1\",\"faultCode\":null}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
+
+        assertThatCode(() -> adapter.handleTelemetryMessage(withoutPosition)).doesNotThrowAnyException();
+        assertThatCode(() -> adapter.handleTelemetryMessage("{invalid-json")).doesNotThrowAnyException();
+    }
+
+    @Test
     void faultEventEnvelopesFromSimulator_raiseAlertAndRecoverOnFaultCleared() {
         adapter.handleEventMessage(eventJson("FAULT_RAISED", "WARNING", "BRAKE_WEAR"));
 
@@ -134,10 +152,42 @@ class MqttFleetSimulatorContractTest {
         assertThat(alertRepository.findByFleetId(fleet.getId()))
                 .anyMatch(a -> a.getType() == AlertType.ROBOT_FAILURE);
 
-        adapter.handleEventMessage(eventJson("FAULT_CLEARED", "INFO", "BRAKE_WEAR"));
+        adapter.handleEventMessage(eventJson("FAULT_CLEARED", "INFO", null));
 
         Standard recoveredRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
         assertThat(recoveredRobot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThatCode(() -> adapter.handleEventMessage("{invalid-json")).doesNotThrowAnyException();
+    }
+
+    @Test
+    void commandMethods_handleNullClientAndInvokePublishWhenClientPresent() {
+        // Without MQTT client initialized
+        assertThatCode(() -> {
+            adapter.sendUnlockCommand(fleet.getId(), robot.getId());
+            adapter.sendLockCommand(fleet.getId(), robot.getId());
+            adapter.sendPauseCommand(fleet.getId(), robot.getId());
+            adapter.sendResumeCommand(fleet.getId(), robot.getId());
+            adapter.sendRepairCommand(fleet.getId(), robot.getId());
+            adapter.sendPingCommand(fleet.getId(), robot.getId());
+            adapter.disconnect();
+        }).doesNotThrowAnyException();
+
+        // With mocked MQTT client (catches builder error gracefully without throwing)
+        Mqtt5AsyncClient mockClient = mock(Mqtt5AsyncClient.class);
+        ReflectionTestUtils.setField(adapter, "client", mockClient);
+
+        assertThatCode(() -> {
+            adapter.sendUnlockCommand(fleet.getId(), robot.getId());
+            adapter.sendLockCommand(fleet.getId(), robot.getId());
+            adapter.sendPauseCommand(fleet.getId(), robot.getId());
+            adapter.sendResumeCommand(fleet.getId(), robot.getId());
+            adapter.sendRepairCommand(fleet.getId(), robot.getId());
+            adapter.sendPingCommand(fleet.getId(), robot.getId());
+            adapter.disconnect();
+        }).doesNotThrowAnyException();
+
+        verify(mockClient, times(6)).publishWith();
+        verify(mockClient).disconnect();
     }
 
     private String telemetryJson(
@@ -155,11 +205,12 @@ class MqttFleetSimulatorContractTest {
     }
 
     private String eventJson(String eventType, String severity, String faultCode) {
+        String faultJson = faultCode == null ? "null" : "\"" + faultCode + "\"";
         return String.format(
                 "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"event\"," +
                 "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
-                "\"data\":{\"eventType\":\"%s\",\"severity\":\"%s\",\"faultCode\":\"%s\",\"lockState\":null}}",
+                "\"data\":{\"eventType\":\"%s\",\"severity\":\"%s\",\"faultCode\":%s,\"lockState\":null}}",
                 UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId(),
-                eventType, severity, faultCode);
+                eventType, severity, faultJson);
     }
 }
