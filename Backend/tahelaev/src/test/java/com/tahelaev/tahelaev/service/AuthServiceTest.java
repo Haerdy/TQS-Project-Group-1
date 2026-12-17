@@ -43,7 +43,7 @@ class AuthServiceTest {
         AuthenticatedUser result = service.login(" CUSTOMER@example.com ", "secret", session);
 
         assertEquals(new AuthenticatedUser(userId, "Customer", "customer@example.com", "END_USER", fleetId,
-                null, "Farmácia Alfa"), result);
+                null, "Farmácia Alfa", "Hospital Alfa"), result);
         verify(session).setAttribute(AuthenticatedUser.SESSION_ATTRIBUTE, result);
     }
 
@@ -64,6 +64,21 @@ class AuthServiceTest {
 
     @Test
     @Requirement("TG-9")
+    void loginReturnsHospitalNameOfSystemAdminFleet() {
+        UUID fleetId = UUID.randomUUID();
+        SystemAdmin admin = SystemAdmin.builder().id(UUID.randomUUID()).name("Admin").email("new-admin@x.test").password("p")
+                .fleet(Fleet.builder().id(fleetId).fleetName("Hospital Created Via US01").build()).build();
+        when(users.findByEmail("new-admin@x.test")).thenReturn(Optional.of(admin));
+        when(passwords.matches("pw", "p")).thenReturn(true);
+
+        AuthenticatedUser result = service.login("new-admin@x.test", "pw", session);
+
+        assertEquals(fleetId, result.fleetId());
+        assertEquals("Hospital Created Via US01", result.fleetName());
+    }
+
+    @Test
+    @Requirement("TG-9")
     void loginSupportsPlatformManager() {
         PlatformManager user = PlatformManager.builder().id(UUID.randomUUID()).name("Platform").email("p@x.test").password("encoded").build();
         when(users.findByEmail("p@x.test")).thenReturn(Optional.of(user));
@@ -73,6 +88,7 @@ class AuthServiceTest {
 
         assertEquals("PLATFORM_ADMIN", result.role());
         assertNull(result.fleetId());
+        assertNull(result.fleetName());
     }
 
     @Test

@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api } from './api';
-import { ROLE_LABEL, fleetName } from './seed';
+import { ROLE_LABEL } from './seed';
 import NewOrder from './pages/NewOrder';
 import { OrderDetail, OrderList } from './pages/Orders';
 import Fleet from './pages/Fleet';
 import Alerts from './pages/Alerts';
 import { Hospitals, Reports } from './pages/Platform';
+
+// The hospital name comes from the session (/auth/login, /auth/me), so hospitals onboarded through US01 show too.
+const hospitalName = (user) => user.fleetName ?? 'Unknown hospital';
 
 const NAV = { END_USER: [{ id: 'new', label: 'New order' }, { id: 'orders', label: 'My orders' }], SYSTEM_ADMIN: [{ id: 'fleet', label: 'Fleet' }, { id: 'orders', label: 'Orders' }, { id: 'alerts', label: 'Alerts' }], PLATFORM_ADMIN: [{ id: 'hospitals', label: 'Hospitals' }, { id: 'reports', label: 'Revenue' }] };
 
@@ -21,10 +24,10 @@ export default function App() {
   if (order) content = <OrderDetail initial={order} canCancel={user.role === 'END_USER'} onBack={() => setOrder(null)} />;
   else if (page === 'new') content = <NewOrder user={user} onCreated={(o) => { setFlash(`Order ${o.trackingCode} confirmed. Pickup code: ${o.pickupCode}`); setOrder(o); }} />;
   else if (page === 'orders' && user.role === 'END_USER') content = <OrderList title="My orders" showTrack load={() => api.ordersByUser(user.id)} deps={[user.id]} onOpen={setOrder} />;
-  else if (page === 'orders') content = <OrderList title={`Orders · ${fleetName(user.fleetId)}`} load={() => api.ordersByFleet(user.fleetId)} deps={[user.fleetId]} onOpen={setOrder} />;
+  else if (page === 'orders') content = <OrderList title={`Orders · ${hospitalName(user)}`} load={() => api.ordersByFleet(user.fleetId)} deps={[user.fleetId]} onOpen={setOrder} />;
   else if (page === 'fleet') content = <Fleet user={user} />; else if (page === 'alerts') content = <Alerts user={user} />; else if (page === 'hospitals') content = <Hospitals user={user} onSupport={(f) => { setSupportHospital(f); setOrder(null); }} />; else if (page === 'reports') content = <Reports />;
   if (supportHospital && user.role === 'PLATFORM_ADMIN') content = <div className="stack"><button className="btn btn-ghost" onClick={() => { setSupportHospital(null); setOrder(null); }}>Back to hospitals</button><h2>Read-only support · {supportHospital.fleetName}</h2><Fleet user={{ ...user, fleetId: supportHospital.id }} readOnly /><OrderList title="Active orders" load={() => api.ordersByFleet(supportHospital.id).then((orders) => orders.filter((o) => !['DELIVERED', 'CANCELLED', 'FAILED', 'RETURNED'].includes(o.status)))} deps={[supportHospital.id]} onOpen={() => {}} /></div>;
-  return <div className="shell"><aside className="sidebar"><div className="brand">✦ TäheLaev</div><nav>{nav.map((n) => <button key={n.id} className={`nav-item ${page === n.id && !order ? 'active' : ''}`} onClick={() => { setPage(n.id); setOrder(null); setFlash(null); setSupportHospital(null); setVisit((v) => v + 1); }}>{n.label}</button>)}</nav><div className="me"><div className="avatar">{user.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</div><div className="grow"><div className="me-name">{user.name}</div><div className="muted small">{user.fleetId ? fleetName(user.fleetId) : ROLE_LABEL[user.role]}</div></div><button className="btn btn-ghost btn-sm" onClick={logout}>Log out</button></div></aside><main className="main"><header className="topbar"><h1>{order ? 'Order details' : nav.find((n) => n.id === page)?.label}</h1><span className="role-pill">{ROLE_LABEL[user.role]}</span></header>{flash && <div className="notice notice-success">{flash}</div>}<Fragment key={`${page}-${visit}`}>{content}</Fragment></main></div>;
+  return <div className="shell"><aside className="sidebar"><div className="brand">✦ TäheLaev</div><nav>{nav.map((n) => <button key={n.id} className={`nav-item ${page === n.id && !order ? 'active' : ''}`} onClick={() => { setPage(n.id); setOrder(null); setFlash(null); setSupportHospital(null); setVisit((v) => v + 1); }}>{n.label}</button>)}</nav><div className="me"><div className="avatar">{user.name.split(' ').map((w) => w[0]).slice(0, 2).join('')}</div><div className="grow"><div className="me-name">{user.name}</div><div className="muted small">{user.fleetId ? hospitalName(user) : ROLE_LABEL[user.role]}</div></div><button className="btn btn-ghost btn-sm" onClick={logout}>Log out</button></div></aside><main className="main"><header className="topbar"><h1>{order ? 'Order details' : nav.find((n) => n.id === page)?.label}</h1><span className="role-pill">{ROLE_LABEL[user.role]}</span></header>{flash && <div className="notice notice-success">{flash}</div>}<Fragment key={`${page}-${visit}`}>{content}</Fragment></main></div>;
 }
 
 function Login({ onLogin }) {
