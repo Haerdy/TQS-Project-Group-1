@@ -189,6 +189,7 @@ export default function NewOrder({ user, onCreated }) {
                 value={card.expiry}
                 onChange={setCardField('expiry')}
                 pattern="\d{2}/\d{2}"
+                title="Month and year as MM/YY, for example 12/30"
                 placeholder="MM/YY"
                 autoComplete="off"
                 required
@@ -202,6 +203,7 @@ export default function NewOrder({ user, onCreated }) {
                 onChange={setCardField('cvc')}
                 inputMode="numeric"
                 pattern="\d{3,4}"
+                title="The 3 or 4 digits on the back of the card"
                 autoComplete="off"
                 required
               />

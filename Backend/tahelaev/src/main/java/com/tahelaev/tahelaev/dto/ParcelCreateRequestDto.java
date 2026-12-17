@@ -53,6 +53,7 @@ public class ParcelCreateRequestDto {
     private List<ItemCreateDto> items;
 
     /** The order is paid when it is confirmed (sandbox gateway); without an approved payment it is not created. */
+    @Schema(description = "Card that pays the order's frozen total on confirmation (sandbox gateway; never stored)")
     @NotNull(message = "Payment details are required")
     @Valid
     private PaymentRequestDto payment;

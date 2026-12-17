@@ -30,8 +30,9 @@ public class Payment {
     @Column(name = "payment_card_last4")
     private String cardLast4;
 
+    /** Boxed: the column is null for orders placed before payments existed (Parcel.payment is nullable). */
     @Column(name = "payment_amount")
-    private float amount;
+    private Float amount;
 
     @Column(name = "paid_at")
     private LocalDateTime paidAt;

@@ -320,6 +320,11 @@ public class ParcelService {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             @Override
             public void afterCompletion(int status) {
+                if (status == STATUS_UNKNOWN) {
+                    // The commit may have gone through after all: the refund below could leave a saved order unpaid.
+                    log.error("Order commit outcome unknown for payment {}: refunding it, reconcile the order with the "
+                            + "provider", reference);
+                }
                 if (status != STATUS_COMMITTED) {
                     compensate(reference);
                 }
@@ -349,8 +354,30 @@ public class ParcelService {
         if (payment == null || payment.getStatus() != PaymentStatus.PAID) {
             return;
         }
-        payment.setRefundedAt(paymentGateway.refund(payment.getReference()));
+        String reference = payment.getReference();
+        payment.setRefundedAt(paymentGateway.refund(reference));
         payment.setStatus(PaymentStatus.REFUNDED);
+        logIfRefundNotSaved(parcel.getTrackingCode(), reference);
+    }
+
+    /**
+     * The refund above has already happened at the provider. If the cancellation then rolls back, the order
+     * stays PAID; a retried cancellation gets the same refund back, but if nobody retries (say a robot picks the
+     * order up first) only this log shows the mismatch.
+     */
+    private static void logIfRefundNotSaved(String trackingCode, String reference) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    log.error("Payment {} refunded but the cancellation of order {} was not saved: it is still PAID, "
+                            + "reconcile it with the provider", reference, trackingCode);
+                }
+            }
+        });
     }
 
     private static PaymentDto toDto(Payment payment) {
