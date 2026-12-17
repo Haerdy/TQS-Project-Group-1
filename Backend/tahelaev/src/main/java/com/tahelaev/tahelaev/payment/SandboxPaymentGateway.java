@@ -8,6 +8,8 @@ import java.time.LocalDateTime;
 import java.time.YearMonth;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 
 /**
  * Simulated payment gateway: no network, no real money. Like the simulated robots, it behaves
@@ -40,6 +42,8 @@ public class SandboxPaymentGateway implements PaymentGateway {
             INSUFFICIENT_FUNDS_CARD, INSUFFICIENT_FUNDS);
 
     private final Clock clock;
+    /** Refunds already made, by reference, so a repeated refund returns the first one (idempotent). */
+    private final ConcurrentMap<String, LocalDateTime> refunds = new ConcurrentHashMap<>();
 
     public SandboxPaymentGateway(Clock clock) {
         this.clock = clock;
@@ -76,7 +80,7 @@ public class SandboxPaymentGateway implements PaymentGateway {
         if (reference == null || !reference.startsWith(REFERENCE_PREFIX)) {
             throw new BadRequestException("Unknown payment reference");
         }
-        return LocalDateTime.now(clock);
+        return refunds.computeIfAbsent(reference, ignored -> LocalDateTime.now(clock));
     }
 
     /** Card numbers are often typed with spaces or dashes. */

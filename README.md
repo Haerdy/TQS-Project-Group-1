@@ -76,6 +76,9 @@ Each order is paid by card when it is confirmed (`POST /api/parcels`, field `pay
 | A number failing the Luhn check, a bad CVC or expiry month | `400`, nothing is charged |
 
 A card is valid until the end of its expiry month. Cancelling an order before pickup (`BR5`) refunds it in full.
+If the order is not committed after its card was charged (a failed save, dispatch or commit), the charge is
+refunded automatically. Refunds are idempotent per payment reference, so retrying a cancellation whose save failed
+never refunds twice.
 Only the card's last four digits and the sandbox reference (`sbx_…`) are stored, never the full number or CVC.
 A real provider would be added by implementing `payment/PaymentGateway`.
 

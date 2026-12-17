@@ -16,6 +16,10 @@ public interface PaymentGateway {
      */
     PaymentReceipt charge(float amount, CardDetails card);
 
-    /** Refunds a charge in full and returns when it was refunded. */
+    /**
+     * Refunds a charge in full and returns when it was refunded. Must be idempotent: refunding the same
+     * reference again returns the original refund and moves no money, so a retried cancellation or a
+     * repeated compensating refund never pays out twice.
+     */
     LocalDateTime refund(String reference);
 }

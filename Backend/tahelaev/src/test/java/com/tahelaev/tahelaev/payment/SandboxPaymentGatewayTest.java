@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.payment;
 
+import java.time.ZoneId;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.exception.BadRequestException;
 import org.junit.jupiter.api.Test;
@@ -146,6 +147,21 @@ class SandboxPaymentGatewayTest {
     }
 
     @Requirement("TG-525")
+    @Test
+    void refundingTheSameChargeTwiceReturnsTheFirstRefund() {
+        MovableClock clock = new MovableClock(Instant.parse("2026-12-17T10:00:00Z"));
+        SandboxPaymentGateway movingGateway = new SandboxPaymentGateway(clock);
+        String reference = movingGateway.charge(10f, card(SandboxPaymentGateway.APPROVED_CARD)).reference();
+
+        LocalDateTime first = movingGateway.refund(reference);
+        clock.now = Instant.parse("2026-12-17T11:30:00Z");
+
+        assertThat(movingGateway.refund(reference)).isEqualTo(first).isEqualTo(LocalDateTime.of(2026, 12, 17, 10, 0));
+        String other = movingGateway.charge(10f, card(SandboxPaymentGateway.APPROVED_CARD)).reference();
+        assertThat(movingGateway.refund(other)).isEqualTo(LocalDateTime.of(2026, 12, 17, 11, 30));
+    }
+
+    @Requirement("TG-525")
     @ParameterizedTest
     @ValueSource(strings = {"ch_live_123", ""})
     void anUnknownReferenceCannotBeRefunded(String reference) {
@@ -162,6 +178,30 @@ class SandboxPaymentGatewayTest {
     @Test
     void cardDetailsNeverPrintTheNumberOrSecurityCode() {
         assertThat(card(SandboxPaymentGateway.APPROVED_CARD).toString()).doesNotContain("4242").doesNotContain("123");
+    }
+
+    /** A clock the test can move forward. */
+    private static final class MovableClock extends Clock {
+        private Instant now;
+
+        private MovableClock(Instant now) {
+            this.now = now;
+        }
+
+        @Override
+        public ZoneId getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(ZoneId zone) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return now;
+        }
     }
 
     private static CardDetails card(String number) {

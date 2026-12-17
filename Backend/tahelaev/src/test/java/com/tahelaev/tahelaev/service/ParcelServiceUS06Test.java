@@ -1,5 +1,10 @@
 package com.tahelaev.tahelaev.service;
 
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyString;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import com.tahelaev.tahelaev.enums.PaymentStatus;
 import com.tahelaev.tahelaev.payment.PaymentDeclinedException;
 import com.tahelaev.tahelaev.PaymentFixture;
@@ -273,6 +278,51 @@ class ParcelServiceUS06Test {
         assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
                 .isInstanceOf(BusinessRuleViolationException.class);
         verify(paymentGateway, never()).charge(anyFloat(), any());
+    }
+
+    @Test
+    @Requirement("TG-525")
+    void createParcel_whenSavingFailsAfterTheCharge_refundsItAndRethrows() {
+        activeRobots(standard(10f));
+        RuntimeException saveFailure = new IllegalStateException("database down");
+        when(parcelRepository.save(any(Parcel.class))).thenThrow(saveFailure);
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
+                .isSameAs(saveFailure);
+        ArgumentCaptor<String> refunded = ArgumentCaptor.forClass(String.class);
+        verify(paymentGateway).refund(refunded.capture());
+        assertThat(refunded.getValue()).startsWith("sbx_");
+    }
+
+    @Test
+    @Requirement("TG-525")
+    void createParcel_whenTheCompensatingRefundAlsoFails_stillReportsTheOriginalFailure() {
+        activeRobots(standard(10f));
+        RuntimeException saveFailure = new IllegalStateException("database down");
+        when(parcelRepository.save(any(Parcel.class))).thenThrow(saveFailure);
+        doThrow(new IllegalStateException("gateway down")).when(paymentGateway).refund(anyString());
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
+                .isSameAs(saveFailure);
+    }
+
+    @ParameterizedTest(name = "transaction status {0} -> refunded: {1}")
+    @CsvSource({"0, false", "1, true", "2, true"})
+    @Requirement("TG-525")
+    void createParcel_inATransaction_refundsTheChargeOnlyIfTheOrderIsNotCommitted(int status, boolean refunded) {
+        activeRobots(standard(10f));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+            // Nothing is refunded while the transaction is still open.
+            verify(paymentGateway, never()).refund(anyString());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(status));
+
+            verify(paymentGateway, times(refunded ? 1 : 0)).refund(anyString());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     private void activeRobots(Robot... robots) {
