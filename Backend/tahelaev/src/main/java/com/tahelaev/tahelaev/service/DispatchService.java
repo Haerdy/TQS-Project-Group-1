@@ -26,7 +26,6 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import jakarta.annotation.PreDestroy;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -80,7 +79,7 @@ public class DispatchService {
             DispatchOverrideLogRepository dispatchOverrideLogRepository,
             RobotService robotService,
             FleetLiveUpdatePublisher liveUpdatePublisher,
-            @Lazy @Qualifier("noOpFleetCommandAdapter") FleetCommandPort fleetCommandPort
+            @Lazy FleetCommandPort fleetCommandPort
     ) {
         this.robotRepository = robotRepository;
         this.parcelRepository = parcelRepository;
@@ -131,7 +130,7 @@ public class DispatchService {
     }
 
     /**
-     * Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
+- Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
      */
     @Transactional
     public List<Parcel> processWaitingOrders(UUID fleetId) {
@@ -492,7 +491,11 @@ public class DispatchService {
             if (currentParcel.getStatus() != ParcelStatus.ASSIGNED) {
                 return;
             }
-            if (currentParcel.getRobot() == null || !robotId.equals(currentParcel.getRobot().getId())) {
+            Robot assignedRobot = currentParcel.getRobot();
+            if (assignedRobot == null || !robotId.equals(assignedRobot.getId())) {
+                return;
+            }
+            if (assignedRobot.getStatus() == RobotStatus.PAUSED) {
                 return;
             }
             fleetCommandPort.sendUnlockCommand(fleetId, robotId);

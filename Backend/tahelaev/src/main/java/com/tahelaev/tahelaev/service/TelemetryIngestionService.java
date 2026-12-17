@@ -70,7 +70,7 @@ public class TelemetryIngestionService {
             DispatchService dispatchService,
             RobotService robotService,
             FleetLiveUpdatePublisher liveUpdatePublisher,
-            @Lazy @Qualifier("noOpFleetCommandAdapter") FleetCommandPort fleetCommandPort
+            @Lazy FleetCommandPort fleetCommandPort
     ) {
         this.robotRepository = robotRepository;
         this.parcelRepository = parcelRepository;
@@ -240,7 +240,12 @@ public class TelemetryIngestionService {
             if (currentParcel.getStatus() != ParcelStatus.ASSIGNED) {
                 return;
             }
-            if (currentParcel.getRobot() == null || !robotId.equals(currentParcel.getRobot().getId())) {
+            Robot assignedRobot = currentParcel.getRobot();
+            if (assignedRobot == null || !robotId.equals(assignedRobot.getId())) {
+                return;
+            }
+            if (assignedRobot.getStatus() == RobotStatus.PAUSED) {
+                log.debug("Skipping delayed seed unlock for parcel {} because robot {} is PAUSED", parcelId, robotId);
                 return;
             }
             fleetCommandPort.sendUnlockCommand(fleetId, robotId);

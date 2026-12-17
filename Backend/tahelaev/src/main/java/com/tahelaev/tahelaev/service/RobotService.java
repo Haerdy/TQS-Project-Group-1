@@ -83,7 +83,7 @@ public class RobotService {
             ParcelRepository parcelRepository,
             FleetLiveUpdatePublisher liveUpdatePublisher,
             Clock clock,
-            @Lazy @Qualifier("noOpFleetCommandAdapter") FleetCommandPort fleetCommandPort
+            @Lazy FleetCommandPort fleetCommandPort
     ) {
         this.robotRepository = robotRepository;
         this.fleetRepository = fleetRepository;
