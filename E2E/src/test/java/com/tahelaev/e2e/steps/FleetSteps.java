@@ -2,6 +2,7 @@ package com.tahelaev.e2e.steps;
 
 import com.google.gson.JsonObject;
 import com.tahelaev.e2e.pages.FleetPage;
+import com.tahelaev.e2e.support.BackDoor;
 import com.tahelaev.e2e.support.Persona;
 import com.tahelaev.e2e.support.World;
 import io.cucumber.java.en.Given;
@@ -23,12 +24,19 @@ public class FleetSteps {
 
     private final FleetPage fleet = new FleetPage(World.page());
 
-    /** A fresh name for every scenario: names are unique within a hospital and the stack keeps them. */
-    private final String robotName = "E2E-" + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
+    /**
+     * A fresh name for a robot the scenario registers: names are unique within a hospital and the stack keeps them.
+     * A scenario that only needs a registered robot takes one an earlier scenario left instead.
+     */
+    private String robotName = BackDoor.TEST_ROBOT_PREFIX + UUID.randomUUID().toString().substring(0, 8).toUpperCase();
 
     @Given("my hospital has a robot that was registered but never activated")
     public void myHospitalHasARegisteredRobot() {
-        JsonObject robot = World.backDoor().registerRobot(MY_HOSPITAL, robotName, "STANDARD", 10);
+        JsonObject robot = World.backDoor().registeredTestRobot(MY_HOSPITAL);
+        if (robot == null) {
+            robot = World.backDoor().registerRobot(MY_HOSPITAL, robotName, "STANDARD", 10);
+        }
+        robotName = robot.get("name").getAsString();
         assertEquals("REGISTERED", robot.get("lifecycle").getAsString(), "precondition");
     }
 

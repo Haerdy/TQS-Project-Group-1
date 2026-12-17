@@ -9,6 +9,7 @@ import com.microsoft.playwright.APIResponse;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.options.RequestOptions;
 
+import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,8 +29,15 @@ import java.util.Set;
  */
 public final class BackDoor {
 
+    /** The name every robot a scenario registers starts with, so that the hooks can remove them afterwards. */
+    public static final String TEST_ROBOT_PREFIX = "E2E-";
+
     private static final String JSON = "application/json";
     private static final Set<String> OPEN = Set.of("CREATED", "ASSIGNED", "IN_TRANSIT");
+    /** How long {@link #assigned} waits for a free robot: 20 tries, 3 s apart. */
+    private static final int DISPATCH_ATTEMPTS = 20;
+    private static final long DISPATCH_RETRY_MS = 3000;
+    private static final List<String> DELIVERY_FLOW = List.of("CREATED", "ASSIGNED", "IN_TRANSIT", "DELIVERED");
 
     private final Playwright playwright;
     private final String baseUrl;
@@ -106,13 +114,34 @@ public final class BackDoor {
      * dispatch again for an order that was left waiting.
      */
     public JsonObject assigned(JsonObject order) {
-        JsonObject assigned = hasRobot(order) ? order
-                : json(adminFor(order).post("/api/parcels/" + order.get("id").getAsLong() + "/dispatch"), 200);
-        if (!hasRobot(assigned)) {
-            throw new IllegalStateException("No robot was available for order " + order.get("trackingCode")
-                    + ": start the scenarios from a fresh stack (see README)");
+        JsonObject now = order;
+        for (int attempt = 0; !hasRobot(now); attempt++) {
+            if (attempt == DISPATCH_ATTEMPTS) {
+                throw new IllegalStateException("No robot was available for order " + order.get("trackingCode")
+                        + " after " + DISPATCH_ATTEMPTS + " tries: start the scenarios from a fresh stack (see README)");
+            }
+            if (attempt > 0) {
+                waitForARobot();
+            }
+            now = adminRead(order);
+            if (!hasRobot(now) && "CREATED".equals(now.get("status").getAsString())) {
+                now = json(adminFor(order).post("/api/parcels/" + order.get("id").getAsLong() + "/dispatch"), 200);
+            }
         }
-        return assigned;
+        return now;
+    }
+
+    /**
+     * Arranging, not asserting: where a fleet simulator drives the robots, one that just handed over an order is
+     * still riding back to its hub for a few seconds before it may take the next one.
+     */
+    private static void waitForARobot() {
+        try {
+            Thread.sleep(DISPATCH_RETRY_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     public static boolean hasRobot(JsonObject order) {
@@ -144,19 +173,55 @@ public final class BackDoor {
         Map<Long, JsonObject> open = openOrders(patient);
         open.keySet().removeAll(keep);
         for (String status : List.of("CREATED", "ASSIGNED")) {
-            open.values().stream().filter(o -> status.equals(o.get("status").getAsString())).forEach(o ->
-                    json(as(patient).post("/api/parcels/" + o.get("id").getAsLong() + "/cancel"), 200));
+            open.values().stream().filter(o -> status.equals(o.get("status").getAsString())).forEach(o -> {
+                APIResponse cancelled = as(patient).post("/api/parcels/" + o.get("id").getAsLong() + "/cancel");
+                // A fleet simulator may have picked the order up meanwhile (BR5): then it is delivered instead.
+                if (!cancelled.ok() && OPEN.contains(adminRead(o).get("status").getAsString())) {
+                    advanceTo(o, "DELIVERED");
+                }
+            });
         }
         open.values().stream().filter(o -> "IN_TRANSIT".equals(o.get("status").getAsString()))
-                .forEach(o -> changeStatus(o, "DELIVERED"));
+                .forEach(o -> advanceTo(o, "DELIVERED"));
     }
 
-    /** Moves the order on, as a robot or dispatch would (e.g. IN_TRANSIT when the robot picks it up). */
-    public JsonObject changeStatus(JsonObject order, String status) {
-        JsonObject body = new JsonObject();
-        body.addProperty("status", status);
-        return json(adminFor(order).patch("/api/parcels/" + order.get("id").getAsLong() + "/status",
-                RequestOptions.create().setHeader("Content-Type", JSON).setData(body.toString())), 200);
+    /**
+     * Moves an order that has a robot along the delivery flow up to {@code target}, as the robot reports it:
+     * picked up (IN_TRANSIT), then handed over (DELIVERED). Where a fleet simulator drives the robot, it may report
+     * a step first; that step is not reported twice. Returns the order as stored once it got there.
+     */
+    public JsonObject advanceTo(JsonObject order, String target) {
+        int goal = DELIVERY_FLOW.indexOf(target);
+        if (goal < DELIVERY_FLOW.indexOf("IN_TRANSIT")) {
+            throw new IllegalArgumentException("Only pickup and delivery are reported: " + target);
+        }
+        for (int step = 0; step < DELIVERY_FLOW.size() * 2; step++) {
+            JsonObject now = adminRead(order);
+            String status = now.get("status").getAsString();
+            int at = DELIVERY_FLOW.indexOf(status);
+            if (at < DELIVERY_FLOW.indexOf("ASSIGNED")) {
+                throw new IllegalStateException("Order " + order.get("trackingCode") + " is " + status
+                        + ", not on its way to " + target);
+            }
+            if (at >= goal) {
+                return now;
+            }
+            JsonObject body = new JsonObject();
+            body.addProperty("status", DELIVERY_FLOW.get(at + 1));
+            APIResponse moved = adminFor(order).patch("/api/parcels/" + order.get("id").getAsLong() + "/status",
+                    RequestOptions.create().setHeader("Content-Type", JSON).setData(body.toString()));
+            // 409: the simulator reported that step first; read the order again and go on from there.
+            if (!moved.ok() && moved.status() != 409) {
+                throw new IllegalStateException("Reporting " + body + " for order " + order.get("trackingCode")
+                        + " answered " + moved.status() + ": " + moved.text());
+            }
+        }
+        throw new IllegalStateException("Order " + order.get("trackingCode") + " did not reach " + target);
+    }
+
+    /** The order as its hospital's System Admin sees it now. */
+    public JsonObject adminRead(JsonObject order) {
+        return json(adminFor(order).get("/api/parcels/" + order.get("id").getAsLong()), 200);
     }
 
     /** A robot of the hospital, as its System Admin sees it. */
@@ -187,6 +252,64 @@ public final class BackDoor {
             }
         }
         return null;
+    }
+
+    /**
+     * A robot an earlier scenario registered and nobody activated, or null if there is none: a scenario that
+     * needs such a robot takes it rather than register another one (US03).
+     */
+    public JsonObject registeredTestRobot(Persona.Hospital hospital) {
+        return testRobots(hospital).stream()
+                .filter(robot -> "REGISTERED".equals(robot.get("lifecycle").getAsString()))
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * A robot an earlier scenario activated and that never raised an alert, or null if there is none. One that
+     * did is left out: its old alerts would be mistaken for the scenario's own.
+     */
+    public JsonObject activatedTestRobotWithoutAlerts(Persona.Hospital hospital) {
+        return testRobots(hospital).stream()
+                .filter(robot -> Set.of("ACTIVE", "OUT_OF_SERVICE").contains(robot.get("lifecycle").getAsString()))
+                .filter(robot -> alertMentioning(hospital, robot.get("name").getAsString()) == null)
+                .findFirst().orElse(null);
+    }
+
+    /**
+     * Puts the robots the scenarios registered (named with {@link #TEST_ROBOT_PREFIX}) away for the next scenario,
+     * so that runs reuse them instead of filling the hospital with new ones. One never activated is kept as it is.
+     * One that was activated is taken out of service, so that it takes no orders, unless it raised an alert: no
+     * scenario can use it again, and it is retired. Run once the scenario's orders are finished, so that none of
+     * them still carries an order.
+     */
+    public void putAwayTestRobots(Persona.Hospital hospital) {
+        for (JsonObject robot : testRobots(hospital)) {
+            String id = robot.get("id").getAsString();
+            String lifecycle = robot.get("lifecycle").getAsString();
+            if (!Set.of("ACTIVE", "OUT_OF_SERVICE").contains(lifecycle)) {
+                continue;
+            }
+            if (alertMentioning(hospital, robot.get("name").getAsString()) != null) {
+                changeLifecycle(hospital, id, "RETIRED");
+            } else if ("ACTIVE".equals(lifecycle)) {
+                changeLifecycle(hospital, id, "OUT_OF_SERVICE");
+            }
+        }
+    }
+
+    private List<JsonObject> testRobots(Persona.Hospital hospital) {
+        APIResponse response = as(Persona.adminOf(hospital)).get("/api/robots/fleet/" + hospital.fleetId);
+        if (response.status() != 200) {
+            throw new IllegalStateException("Listing robots answered " + response.status() + ": " + response.text());
+        }
+        List<JsonObject> robots = new ArrayList<>();
+        for (var element : JsonParser.parseString(response.text()).getAsJsonArray()) {
+            JsonObject robot = element.getAsJsonObject();
+            if (robot.get("name").getAsString().startsWith(TEST_ROBOT_PREFIX)) {
+                robots.add(robot);
+            }
+        }
+        return robots;
     }
 
     /** Moves the robot to another lifecycle state, as its System Admin would (US04). */

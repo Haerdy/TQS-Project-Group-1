@@ -80,6 +80,7 @@ public class PricingService {
         return compute(fleet, distanceKm, parcelValue, needsRefrigeration);
     }
 
+    @Transactional(readOnly = true)
     public MonthlyRevenueReportDto generateMonthlyReport(UUID fleetId, int year, int month) {
         Fleet fleet = fleetRepository.findById(fleetId)
                 .orElseThrow(() -> new ResourceNotFoundException(HOSPITAL_NOT_FOUND));

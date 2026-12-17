@@ -25,12 +25,17 @@ public class ParcelStatusStream {
 
     private final Map<Long, List<SseEmitter>> emitters = new ConcurrentHashMap<>();
 
-    public SseEmitter subscribe(Long parcelId) {
+    /**
+     * Opens a stream and sends {@code current} as its first event, so a page knows the status it
+     * starts from (and that the stream is live) without waiting for the next change.
+     */
+    public SseEmitter subscribe(Long parcelId, ParcelStatusChangeDto current) {
         SseEmitter emitter = new SseEmitter(TIMEOUT_MS);
         emitters.computeIfAbsent(parcelId, id -> new CopyOnWriteArrayList<>()).add(emitter);
         emitter.onCompletion(() -> remove(parcelId, emitter));
         emitter.onTimeout(() -> remove(parcelId, emitter));
         emitter.onError(error -> remove(parcelId, emitter));
+        if (current != null) send(parcelId, emitter, current);
         return emitter;
     }
 
@@ -39,11 +44,16 @@ public class ParcelStatusStream {
     public void onStatusChanged(ParcelStatusChangedEvent event) {
         ParcelStatusChangeDto change = new ParcelStatusChangeDto(event.status(), event.changedAt());
         for (SseEmitter emitter : emitters.getOrDefault(event.parcelId(), List.of())) {
-            try {
-                emitter.send(SseEmitter.event().name(EVENT_NAME).data(change));
-            } catch (IOException | IllegalStateException e) {
-                remove(event.parcelId(), emitter);
-            }
+            send(event.parcelId(), emitter, change);
+        }
+    }
+
+    /** Drops an emitter whose page has gone, instead of failing the sender. */
+    private void send(Long parcelId, SseEmitter emitter, ParcelStatusChangeDto change) {
+        try {
+            emitter.send(SseEmitter.event().name(EVENT_NAME).data(change));
+        } catch (IOException | IllegalStateException e) {
+            remove(parcelId, emitter);
         }
     }
 

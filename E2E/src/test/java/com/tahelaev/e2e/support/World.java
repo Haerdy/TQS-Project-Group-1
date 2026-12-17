@@ -23,7 +23,8 @@ import java.util.Set;
  * Step classes reach the page through the static accessors: Cucumber creates them anew for every scenario.
  * <p>
  * Every order takes a robot as soon as it is placed (US09), so the hooks also give back what a scenario used: the
- * demo patients' orders that were not open before the scenario are finished after it, which frees their robots.
+ * demo patients' orders that were not open before the scenario are finished after it, which frees their robots,
+ * and the robots the scenarios registered are put away for the next ones to reuse.
  */
 public final class World {
 
@@ -58,10 +59,16 @@ public final class World {
         PATIENTS.forEach(patient -> openBefore.put(patient, backDoor.openOrders(patient).keySet()));
     }
 
-    /** Runs after the page is closed (Cucumber runs @After hooks from the highest order down). */
+    /**
+     * Runs after the page is closed (Cucumber runs @After hooks from the highest order down). The orders are
+     * finished first, so that the robots the scenario used carry none when they are put away.
+     */
     @After(order = 0)
-    public void finishTheScenariosOrders() {
+    public void giveBackWhatTheScenarioUsed() {
         openBefore.forEach(backDoor::finishOpenOrders);
+        for (Persona.Hospital hospital : Persona.Hospital.values()) {
+            backDoor.putAwayTestRobots(hospital);
+        }
     }
 
     @Before(order = 1)

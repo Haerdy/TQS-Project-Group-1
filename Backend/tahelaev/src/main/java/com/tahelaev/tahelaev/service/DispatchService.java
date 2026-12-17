@@ -77,6 +77,18 @@ public class DispatchService {
         return parcel;
     }
 
+    /** Dispatches an existing parcel and maps it while its lazy associations can still load. */
+    @Transactional
+    public ParcelDto dispatchParcelByIdAndGetDto(Long parcelId) {
+        return parcelService.toDto(dispatchParcelById(parcelId));
+    }
+
+    /** {@link #processWaitingOrders(UUID)} mapped to DTOs inside the same transaction. */
+    @Transactional
+    public List<ParcelDto> processWaitingOrdersAndGetDtos(UUID fleetId) {
+        return processWaitingOrders(fleetId).stream().map(parcelService::toDto).toList();
+    }
+
     /** Retries the waiting orders of every hospital that has any (see {@link WaitingOrderDispatcher}). */
     @Transactional
     public void dispatchAllWaitingOrders() {

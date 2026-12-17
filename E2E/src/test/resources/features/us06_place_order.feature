@@ -11,7 +11,7 @@ Feature: Place a delivery order in the web app
   Scenario: Confirm an order with several medicines at the previewed price
     When I add 2 "Paracetamol 500 mg (20 comp)" and 1 "Ibuprofeno 400 mg (20 comp)" to my cart
     And the destination is already my address "Rua da Boavista 12, Aveiro"
-    And it will be collected at my hospital's pharmacy "Farmácia Hospitalar Central Aveiro"
+    And it will be collected at my hospital's pharmacy
     And I confirm the order at the price shown
     Then I see the confirmation with my tracking code and pickup code
     And the order is stored for me with those medicines and that destination, a total weight of 0.22 kg and the price I was shown
