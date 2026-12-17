@@ -32,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 @SpringBootTest
 @Transactional
@@ -111,7 +112,6 @@ class MqttFleetSimulatorContractTest {
 
     @Test
     void telemetryEnvelopeFromSimulator_drivesParcelToDeliveredAndIncrementsMileage() {
-        // 1. Vehicle leaves hub (hubId = null) and moves ~1 km north
         adapter.handleTelemetryMessage(telemetryJson(88.5, "unlocked", 40.6495, -8.6538, null, null, 20.0));
 
         Parcel inTransit = parcelRepository.findById(parcel.getId()).orElseThrow();
@@ -120,7 +120,6 @@ class MqttFleetSimulatorContractTest {
         assertThat(movingRobot.getMileageKm()).isGreaterThan(0.9f);
         assertThat(movingRobot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
 
-        // 2. Vehicle arrives at destination hub (hubId = "hub-b")
         adapter.handleTelemetryMessage(telemetryJson(86.0, "locked", 40.6585, -8.6538, "hub-b", null, 0.0));
 
         Parcel delivered = parcelRepository.findById(parcel.getId()).orElseThrow();
@@ -132,15 +131,18 @@ class MqttFleetSimulatorContractTest {
     }
 
     @Test
-    void telemetryMessage_handlesMissingPositionAndDiscardsInvalidPayload() {
+    void telemetryMessage_handlesMissingPositionZeroBatteryAndDiscardsInvalidPayload() {
         String withoutPosition = String.format(
                 "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
                 "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
-                "\"data\":{\"batteryPercent\":75.0,\"lockState\":\"locked\",\"hubId\":\"hub-1\",\"faultCode\":null}}",
+                "\"data\":{\"batteryPercent\":0.0,\"lockState\":\"locked\",\"hubId\":\"hub-1\",\"faultCode\":null}}",
                 UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
 
         assertThatCode(() -> adapter.handleTelemetryMessage(withoutPosition)).doesNotThrowAnyException();
         assertThatCode(() -> adapter.handleTelemetryMessage("{invalid-json")).doesNotThrowAnyException();
+
+        Standard updatedRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
+        assertThat(updatedRobot.getBattery()).isEqualTo(0.0f);
     }
 
     @Test
@@ -160,10 +162,32 @@ class MqttFleetSimulatorContractTest {
     }
 
     @Test
-    void commandMethods_handleNullClientAndInvokePublishWhenClientPresent() {
-        // Without MQTT client initialized
+    void responseMessage_handlesCompletedRejectedAndInvalidPayloads() {
+        String completed = String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"response\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"commandId\":\"cmd-1\",\"command\":\"unlock\",\"status\":\"COMPLETED\",\"reason\":null}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
+
+        String rejected = String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"response\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"commandId\":\"cmd-2\",\"command\":\"resume\",\"status\":\"REJECTED\",\"reason\":\"VEHICLE_FAULT\"}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
+
+        assertThatCode(() -> {
+            adapter.handleResponseMessage(completed);
+            adapter.handleResponseMessage(rejected);
+            adapter.handleResponseMessage("{invalid-json");
+        }).doesNotThrowAnyException();
+    }
+
+    @Test
+    void commandMethods_handleNullClientNullIdsAndInvokePublishWhenClientPresent() {
         assertThatCode(() -> {
             adapter.sendUnlockCommand(fleet.getId(), robot.getId());
+            adapter.sendUnlockCommand(null, robot.getId(), 40.6304, -8.6577);
+            adapter.sendUnlockCommand(fleet.getId(), null, 40.6304, -8.6577);
             adapter.sendLockCommand(fleet.getId(), robot.getId());
             adapter.sendPauseCommand(fleet.getId(), robot.getId());
             adapter.sendResumeCommand(fleet.getId(), robot.getId());
@@ -172,12 +196,11 @@ class MqttFleetSimulatorContractTest {
             adapter.disconnect();
         }).doesNotThrowAnyException();
 
-        // With mocked MQTT client (catches builder error gracefully without throwing)
         Mqtt5AsyncClient mockClient = mock(Mqtt5AsyncClient.class);
         ReflectionTestUtils.setField(adapter, "client", mockClient);
 
         assertThatCode(() -> {
-            adapter.sendUnlockCommand(fleet.getId(), robot.getId());
+            adapter.sendUnlockCommand(fleet.getId(), robot.getId(), 40.6304, -8.6577);
             adapter.sendLockCommand(fleet.getId(), robot.getId());
             adapter.sendPauseCommand(fleet.getId(), robot.getId());
             adapter.sendResumeCommand(fleet.getId(), robot.getId());
@@ -188,6 +211,13 @@ class MqttFleetSimulatorContractTest {
 
         verify(mockClient, times(6)).publishWith();
         verify(mockClient).disconnect();
+
+        Mqtt5AsyncClient failingClient = mock(Mqtt5AsyncClient.class);
+        when(failingClient.publishWith()).thenThrow(new IllegalStateException("broker unavailable"));
+        ReflectionTestUtils.setField(adapter, "client", failingClient);
+
+        assertThatCode(() -> adapter.sendPingCommand(fleet.getId(), robot.getId()))
+                .doesNotThrowAnyException();
     }
 
     private String telemetryJson(
