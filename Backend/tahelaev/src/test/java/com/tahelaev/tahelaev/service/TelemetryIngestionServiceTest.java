@@ -5,10 +5,12 @@ import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.dto.RobotDto;
+import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
+import com.tahelaev.tahelaev.fleet.port.VehicleFaultEvent;
 import com.tahelaev.tahelaev.fleet.port.VehicleTelemetry;
 import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
@@ -28,7 +30,10 @@ import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -112,6 +117,7 @@ class TelemetryIngestionServiceTest {
 
         verify(fleetCommandPort, timeout(2000)).sendUnlockCommand(fleetId, robotId);
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);
+        assertThat(parcel.getPickupLocation()).isNotNull();
     }
 
     @Test
@@ -124,7 +130,7 @@ class TelemetryIngestionServiceTest {
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.IN_TRANSIT);
         assertThat(robot.getMileageKm()).isGreaterThan(0.9f);
         assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
-        verify(parcelStatusStream).publishTelemetry(org.mockito.ArgumentMatchers.eq(parcel.getId()), any());
+        verify(parcelStatusStream).publishTelemetry(eq(parcel.getId()), any());
 
         // Tick 2: vehicle arrives at destination hub (hubId != null, still unlocked until lock command is processed)
         VehicleTelemetry arrivedAtHub = new VehicleTelemetry(
@@ -142,5 +148,98 @@ class TelemetryIngestionServiceTest {
         telemetryIngestionService.onTelemetryReceived(lockedAtHub);
 
         assertThat(robot.getStatus()).isEqualTo(RobotStatus.CHARGING);
+    }
+
+    @Test
+    void ignoresTelemetryForUnknownRobot() {
+        UUID unknownRobotId = UUID.randomUUID();
+        when(robotRepository.findByIdAndFleetId(unknownRobotId, fleetId)).thenReturn(Optional.empty());
+
+        VehicleTelemetry telemetry = new VehicleTelemetry(
+                fleetId, unknownRobotId, null, 95.0f, true, 40.6405, -8.6538, "hub-1", null, 0.0f);
+
+        telemetryIngestionService.onTelemetryReceived(telemetry);
+
+        verify(robotRepository, never()).save(any());
+        verify(liveUpdatePublisher, never()).publishEvent(any(), any(), any());
+    }
+
+    @Test
+    void lowBatteryCreatesAlertWithoutDispatchingWhenBelowMinimumBattery() {
+        robot.setCurrentParcel(null);
+        parcel.setRobot(null);
+        when(alertRepository.findFirstByRobotIdAndTypeAndAcknowledgedFalse(robotId, AlertType.LOW_BATTERY))
+                .thenReturn(Optional.empty());
+
+        VehicleTelemetry lowBatteryIdle = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 15.0f, true, 40.6405, -8.6538, null, null, 0.0f);
+
+        telemetryIngestionService.onTelemetryReceived(lowBatteryIdle);
+
+        verify(alertService).createAlert(
+                eq(fleetId),
+                eq(robotId),
+                eq(AlertType.LOW_BATTERY),
+                any(),
+                eq(15.0f));
+        verify(dispatchService, never()).processWaitingOrders(any());
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        assertThat(robot.getLastTelemetryAt()).isNotNull();
+    }
+
+    @Test
+    void idleRobotWithEnoughBatteryProcessesWaitingOrders() {
+        robot.setCurrentParcel(null);
+        parcel.setRobot(null);
+
+        VehicleTelemetry idleHealthy = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 80.0f, true, 40.6405, -8.6538, null, null, 0.0f);
+
+        telemetryIngestionService.onTelemetryReceived(idleHealthy);
+
+        verify(dispatchService).processWaitingOrders(fleetId);
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+    }
+
+    @Test
+    void pausedRobotDoesNotAdvanceParcelOrChangeStatus() {
+        robot.setStatus(RobotStatus.PAUSED);
+
+        VehicleTelemetry telemetry = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 80.0f, false, 40.6495, -8.6538, null, null, 15.0f);
+
+        telemetryIngestionService.onTelemetryReceived(telemetry);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.PAUSED);
+        verify(fleetCommandPort, never()).sendUnlockCommand(any(), any());
+    }
+
+    @Test
+    void faultEventHandlesFaultRaisedAndCleared() {
+        VehicleFaultEvent raised = new VehicleFaultEvent(
+                fleetId, robotId, Instant.now(), "FAULT_RAISED", "CRITICAL", "MOTOR_OVERHEAT");
+        telemetryIngestionService.onFaultEventReceived(raised);
+        verify(dispatchService).handleRobotMalfunction(robotId, "MOTOR_OVERHEAT");
+
+        robot.setStatus(RobotStatus.OFFLINE);
+        VehicleFaultEvent cleared = new VehicleFaultEvent(
+                fleetId, robotId, Instant.now(), "FAULT_CLEARED", "INFO", null);
+        telemetryIngestionService.onFaultEventReceived(cleared);
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
+        verify(liveUpdatePublisher, org.mockito.Mockito.times(2)).publishEvent(eq(fleetId), eq("robot-event"), any());
+    }
+
+    @Test
+    void delayedSeedUnlockSkipsWhenRobotPausedOrHandlesExceptionGracefully() {
+        robot.setStatus(RobotStatus.PAUSED);
+        ReflectionTestUtils.invokeMethod(telemetryIngestionService, "executeDelayedSeedUnlock", 1L, robotId, fleetId);
+        verify(fleetCommandPort, never()).sendUnlockCommand(fleetId, robotId);
+
+        robot.setStatus(RobotStatus.EN_ROUTE);
+        doThrow(new RuntimeException("broker down")).when(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
+        ReflectionTestUtils.invokeMethod(telemetryIngestionService, "executeDelayedSeedUnlock", 1L, robotId, fleetId);
+        verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
     }
 }

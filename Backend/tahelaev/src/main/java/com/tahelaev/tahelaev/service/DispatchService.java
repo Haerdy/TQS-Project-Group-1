@@ -26,7 +26,10 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import jakarta.annotation.PreDestroy;
+
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
+import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -79,7 +82,7 @@ public class DispatchService {
             DispatchOverrideLogRepository dispatchOverrideLogRepository,
             RobotService robotService,
             FleetLiveUpdatePublisher liveUpdatePublisher,
-            @Lazy FleetCommandPort fleetCommandPort
+            @Qualifier @Lazy FleetCommandPort fleetCommandPort
     ) {
         this.robotRepository = robotRepository;
         this.parcelRepository = parcelRepository;

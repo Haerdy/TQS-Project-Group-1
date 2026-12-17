@@ -27,6 +27,8 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.extern.slf4j.Slf4j;
+
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -82,7 +84,7 @@ public class RobotService {
             ParcelRepository parcelRepository,
             FleetLiveUpdatePublisher liveUpdatePublisher,
             Clock clock,
-            @Lazy FleetCommandPort fleetCommandPort
+            @Qualifier @Lazy FleetCommandPort fleetCommandPort
     ) {
         this.robotRepository = robotRepository;
         this.fleetRepository = fleetRepository;
