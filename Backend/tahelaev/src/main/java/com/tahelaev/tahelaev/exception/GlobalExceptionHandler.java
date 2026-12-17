@@ -47,6 +47,12 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.CONFLICT, ex.getMessage());
     }
 
+    @ExceptionHandler(com.tahelaev.tahelaev.geo.GeocodingUnavailableException.class)
+    public ResponseEntity<ErrorResponseDto> handleGeocodingUnavailable(
+            com.tahelaev.tahelaev.geo.GeocodingUnavailableException ex) {
+        return buildResponse(HttpStatus.SERVICE_UNAVAILABLE, ex.getMessage());
+    }
+
     @ExceptionHandler(MethodArgumentNotValidException.class)
     public ResponseEntity<ErrorResponseDto> handleValidationError(MethodArgumentNotValidException ex) {
         String message = ex.getBindingResult().getFieldErrors().stream()

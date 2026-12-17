@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import com.tahelaev.tahelaev.domain.EndUser;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
@@ -18,12 +19,14 @@ import lombok.RequiredArgsConstructor;
 
 @Service
 @RequiredArgsConstructor
+@Transactional(readOnly = true)
 public class UserService {
     private final EndUserRepository endUserRepository;
     private final FleetRepository fleetRepository;
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @Transactional
     public UserDto createEndUser(String name, String email, String password, String address, UUID fleetId) {
         String normalizedEmail = email.trim().toLowerCase(java.util.Locale.ROOT);
         if (userRepository.findByEmail(normalizedEmail).isPresent()) throw new ConflictException("Email already exists");

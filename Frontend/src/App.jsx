@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { api } from './api';
 import { ROLE_LABEL, fleetName } from './seed';
 import NewOrder from './pages/NewOrder';
@@ -30,6 +30,8 @@ export default function App() {
   const [order, setOrder] = useState(null);
   const [flash, setFlash] = useState(null);
   const [supportHospital, setSupportHospital] = useState(null);
+  // Bumped on every nav click so the page remounts and reloads, even when it is already open.
+  const [visit, setVisit] = useState(0);
 
   useEffect(() => {
     api.me()
@@ -168,6 +170,8 @@ export default function App() {
                 setPage(n.id);
                 setOrder(null);
                 setFlash(null);
+                setSupportHospital(null);
+                setVisit((v) => v + 1);
               }}
             >
               {n.label}
@@ -197,7 +201,7 @@ export default function App() {
           <span className="role-pill">{ROLE_LABEL[user.role]}</span>
         </header>
         {flash && <div className="notice notice-success">{flash}</div>}
-        {content}
+        <Fragment key={`${page}-${visit}`}>{content}</Fragment>
       </main>
     </div>
   );

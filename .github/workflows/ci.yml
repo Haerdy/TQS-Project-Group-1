@@ -100,7 +100,7 @@ jobs:
           if-no-files-found: ignore
 
   deploy:
-    name: Deploy backend
+    name: Deploy ${{ github.ref_name }} stack
     needs: build
     if: >-
       github.event_name == 'push' &&
@@ -108,10 +108,63 @@ jobs:
        github.ref == 'refs/heads/dev')
     runs-on: self-hosted
     timeout-minutes: 15
+    env:
+      # Keep the existing production Compose project/ports (and its named DB volume)
+      # while giving dev a fully separate stack on alternate host ports.
+      COMPOSE_PROJECT: ${{ github.ref_name == 'main' && 'tahelaev' || 'tahelaev-dev' }}
+      FRONTEND_PORT: ${{ github.ref_name == 'main' && '80' || '8081' }}
+      BACKEND_PORT: ${{ github.ref_name == 'main' && '8080' || '18080' }}
+      POSTGRES_PORT: ${{ github.ref_name == 'main' && '5432' || '15432' }}
 
     steps:
       - name: Check out deployment revision
         uses: actions/checkout@v4
 
       - name: Deploy with Docker Compose
-        run: docker compose -p tahelaev up --build --detach frontend backend postgres
+        run: docker compose -p "$COMPOSE_PROJECT" up --build --detach frontend backend postgres
+
+  dev-performance:
+    name: Dev performance SLOs
+    needs: deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: self-hosted
+    timeout-minutes: 10
+    env:
+      BASE_URL: http://deti-tqs-18:18080
+
+    steps:
+      - name: Check out test scripts
+        uses: actions/checkout@v4
+
+      - name: Set up k6
+        uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: '2.4.0'
+
+      - name: Wait for dev backend
+        shell: bash
+        run: |
+          ready=false
+          for attempt in {1..30}; do
+            if curl --silent --show-error --max-time 5 "$BASE_URL/api/auth/login" >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            echo "Dev backend did not become reachable at $BASE_URL"
+            exit 1
+          fi
+
+      - name: Run k6 SLO checks against dev
+        shell: bash
+        run: |
+          status=0
+          for script in \
+            performance/k6-pipeline/slo1-order-detail.js \
+            performance/k6-pipeline/slo3-robot-list.js \
+            performance/k6-pipeline/slo5-fleet-alerts.js; do
+            k6 run "$script" || status=1
+          done
+          exit "$status"

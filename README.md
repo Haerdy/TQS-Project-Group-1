@@ -29,7 +29,7 @@ All team members act as **Developers** (implementing and testing user stories), 
 | **CI/CD Pipeline (GitHub Actions)** | [CI Workflows](https://github.com/Haerdy/TQS-Project-Group-1/actions/workflows/ci.yml) |
 | **Jira Backlog** | [Jira](https://tqs-group1.atlassian.net) |
 | **Deployed Application** | [http://deti-tqs-18](http://deti-tqs-18) |
-| **API Documentation** | *(Add Swagger / OpenAPI link)* |
+| **API Documentation** | Swagger UI: [main](http://deti-tqs-18/swagger-ui/index.html) *(once merged to `main`)* · [dev](http://deti-tqs-18:8081/swagger-ui/index.html) · Local: `http://localhost:8080/swagger-ui/index.html` (`/v3/api-docs`, `/v3/api-docs.yaml`) |
 | **Observability Dashboard** | *(Add Grafana / Prometheus / Actuator link)* |
 | **Project Documentation** | [`docs/`](docs/) folder |
 
@@ -182,7 +182,8 @@ The testing strategy follows the test pyramid and the practices defined in Secti
   2. Runs **SonarCloud** analysis with a blocking Quality Gate (`-Dsonar.qualitygate.wait=true`) on `dev`/`main` pushes and PRs targeting them.
   3. Automatically imports JUnit XML test execution results into **Xray** (project key `TG`).
   4. Uploads Surefire and JaCoCo reports as workflow artifacts.
-- **CD**: Approved pushes to `main` and `dev` automatically deploy the stack via `docker compose up --build --detach` on a self-hosted runner.
+- **CD**: Pushes to `main` and `dev` automatically deploy the stack via Docker Compose on a self-hosted runner. A merge to protected `main` creates a push to `main`, which triggers its production deployment after CI succeeds.
+- **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend). PostgreSQL is published only on the VM loopback interface, at `5432` for `main` and `15432` for `dev`. Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
 - **Git & Jira Policy**: All contributions follow [`docs/git_and_jira_integration_policy.md`](docs/git_and_jira_integration_policy.md) (one feature branch per story, commit subjects prefixed with `TG-<num>`, mandatory human review, and checklist in [`docs/prTemplate.txt`](docs/prTemplate.txt)).
 
 ---
@@ -198,6 +199,7 @@ docker compose up --build
 
 - **Frontend (Web UI):** `http://localhost`
 - **Backend (REST API):** `http://localhost:8080`
+- **Swagger UI (OpenAPI):** `http://localhost/swagger-ui/index.html` (or `http://localhost:8080/swagger-ui/index.html`; raw spec at `/v3/api-docs` and `/v3/api-docs.yaml`)
 - **PostgreSQL:** `localhost:5432` (`tahelaev_db`)
 
 > **Demo accounts** (seeded by [`docker/init.sql`](docker/init.sql), all using the password `password`):

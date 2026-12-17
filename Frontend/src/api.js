@@ -106,6 +106,9 @@ export const api = {
   cancelOrder: (id) => request('POST', `/parcels/${id}/cancel`),
   watchOrder: (id, onChange) => watch(`/parcels/${id}/events`, onChange),
 
+  // Medicine catalogue (US06): prices are always set by the server
+  medicines: () => request('GET', '/medicines'),
+
   // Live Fleet Stream (US02, US05, US11)
   watchFleet: (fleetId, user, onEvent) =>
     watch(`/fleets/${fleetId}/dashboard/stream`, onEvent, {
