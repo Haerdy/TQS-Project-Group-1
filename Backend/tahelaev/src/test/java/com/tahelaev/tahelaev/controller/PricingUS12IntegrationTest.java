@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.controller;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.InstancePricePolicy;
 import com.tahelaev.tahelaev.domain.Item;
@@ -60,6 +61,7 @@ class PricingUS12IntegrationTest {
     }
 
     @Test
+    @Requirement("TG-19")
     void platformAdminCanChangeFees_andNewValuesAreReturned() throws Exception {
         mockMvc.perform(put("/api/pricing/platform-fees")
                         .header("X-User-Role", "PLATFORM_ADMIN")
@@ -73,6 +75,7 @@ class PricingUS12IntegrationTest {
     }
 
     @Test
+    @Requirement("TG-19")
     void platformPercentageOutsideZeroToOneHundredIsRejected() throws Exception {
         for (String value : new String[]{"-0.1", "100.1"}) {
             mockMvc.perform(put("/api/pricing/platform-fees")
@@ -93,6 +96,7 @@ class PricingUS12IntegrationTest {
     }
 
     @Test
+    @Requirement("TG-19")
     void ordersConfirmedBeforeFeeChangeKeepTheirOriginalPlatformPercentage() throws Exception {
         Item item = Item.builder().name("Medicine").value(100f).quantity(1).weight(0.1f).build();
         var before = pricingService.computeDeliveryCost(fleet, 10f, java.util.List.of(item), false);
@@ -111,6 +115,7 @@ class PricingUS12IntegrationTest {
     }
 
     @Test
+    @Requirement("TG-7")
     void systemAdminCannotReadRevenue_andPlatformAdminCanCompareHospitals() throws Exception {
         mockMvc.perform(get("/api/pricing/reports/{fleetId}", fleetId)
                         .param("year", "2026").param("month", "11")

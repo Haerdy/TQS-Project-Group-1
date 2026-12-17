@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.controller;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.exception.ForbiddenOperationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ class TenantAccessGuardTest {
     private final UUID requested = UUID.randomUUID();
 
     @Test
+    @Requirement("TG-9")
     void readAllowsUnscopedAndMatchingCallersAndPlatformAdmin() {
         guard.checkReadAccess(requested, requested, "SYSTEM_ADMIN");
         guard.checkReadAccess(requested, null, "SYSTEM_ADMIN");
@@ -22,12 +24,14 @@ class TenantAccessGuardTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void readRejectsEndUserAndHidesOtherTenant() {
         assertThrows(ForbiddenOperationException.class, () -> guard.checkReadAccess(requested, requested, " end_user "));
         assertThrows(ResourceNotFoundException.class, () -> guard.checkReadAccess(requested, UUID.randomUUID(), "SYSTEM_ADMIN"));
     }
 
     @Test
+    @Requirement("TG-9")
     void writeAllowsMatchingAndUnscopedCallersButRejectsRestrictedRoles() {
         guard.checkWriteAccess(requested, requested, "SYSTEM_ADMIN");
         guard.checkWriteAccess(requested, null, "SYSTEM_ADMIN");
