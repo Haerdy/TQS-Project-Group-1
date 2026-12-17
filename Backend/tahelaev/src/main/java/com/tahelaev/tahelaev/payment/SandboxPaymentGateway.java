@@ -28,6 +28,7 @@ public class SandboxPaymentGateway implements PaymentGateway {
     public static final String DECLINED_CARD = "4000000000000002";
     public static final String INSUFFICIENT_FUNDS_CARD = "4000000000009995";
 
+    static final String MISSING_CARD = "Card details are required";
     static final String INVALID_NUMBER = "Card number is invalid";
     static final String INVALID_EXPIRY = "Card expiry date is invalid";
     static final String INVALID_CVC = "Card security code is invalid";
@@ -36,6 +37,8 @@ public class SandboxPaymentGateway implements PaymentGateway {
     static final String INSUFFICIENT_FUNDS = "Payment declined: insufficient funds";
     static final String EXPIRED = "Payment declined: the card has expired";
     static final String REFERENCE_PREFIX = "sbx_";
+    /** {@link YearMonth} cannot represent every int year; no real card expires after this one. */
+    static final int MAX_EXPIRY_YEAR = 9999;
 
     private static final Map<String, String> DECLINES = Map.of(
             DECLINED_CARD, DECLINED,
@@ -51,8 +54,12 @@ public class SandboxPaymentGateway implements PaymentGateway {
 
     @Override
     public PaymentReceipt charge(float amount, CardDetails card) {
-        if (amount <= 0) {
+        // NaN and infinity are not "<= 0", so they need their own check.
+        if (!Float.isFinite(amount) || amount <= 0) {
             throw new BadRequestException(INVALID_AMOUNT);
+        }
+        if (card == null) {
+            throw new BadRequestException(MISSING_CARD);
         }
         String number = digitsOf(card.number());
         if (number.length() < 13 || number.length() > 19 || !passesLuhn(number)) {
@@ -61,7 +68,8 @@ public class SandboxPaymentGateway implements PaymentGateway {
         if (card.cvc() == null || !card.cvc().matches("\\d{3,4}")) {
             throw new BadRequestException(INVALID_CVC);
         }
-        if (card.expiryMonth() < 1 || card.expiryMonth() > 12 || card.expiryYear() < 2000) {
+        if (card.expiryMonth() < 1 || card.expiryMonth() > 12
+                || card.expiryYear() < 2000 || card.expiryYear() > MAX_EXPIRY_YEAR) {
             throw new BadRequestException(INVALID_EXPIRY);
         }
         if (YearMonth.of(card.expiryYear(), card.expiryMonth()).isBefore(YearMonth.now(clock))) {
@@ -89,7 +97,9 @@ public class SandboxPaymentGateway implements PaymentGateway {
     }
 
     static boolean passesLuhn(String number) {
-        if (!number.chars().allMatch(Character::isDigit)) {
+        // ASCII only: Character.isDigit also accepts other scripts' digits (e.g. Arabic-Indic, fullwidth),
+        // which "charAt(i) - '0'" below would turn into wrong values.
+        if (!number.chars().allMatch(c -> c >= '0' && c <= '9')) {
             return false;
         }
         int sum = 0;

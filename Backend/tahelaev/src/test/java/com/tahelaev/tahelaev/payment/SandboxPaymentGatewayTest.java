@@ -130,6 +130,54 @@ class SandboxPaymentGatewayTest {
     }
 
     @Requirement("TG-525")
+    @Test
+    void theLastRepresentableExpiryYearIsAccepted() {
+        assertThat(gateway.charge(10f, new CardDetails(SandboxPaymentGateway.APPROVED_CARD, 12, 9999, "123")))
+                .isNotNull();
+    }
+
+    /** Past 9999, and far past what YearMonth can hold: a 400, not a DateTimeException (500). */
+    @Requirement("TG-525")
+    @ParameterizedTest
+    @ValueSource(ints = {10000, 1_000_000_000, Integer.MAX_VALUE})
+    void anExpiryYearAfter9999IsABadRequest(int year) {
+        assertThatThrownBy(() -> gateway.charge(10f, new CardDetails(SandboxPaymentGateway.APPROVED_CARD, 12, year, "123")))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Card expiry date is invalid");
+    }
+
+    /** 4242… written with Arabic-Indic and fullwidth digits: Character.isDigit accepts them, the gateway must not. */
+    @Requirement("TG-525")
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "٤٢٤٢٤٢٤٢٤٢٤٢٤٢٤٢",
+            "４２４２４２４２４２４２４２４２"
+    })
+    void cardNumbersWithNonAsciiDigitsAreABadRequest(String number) {
+        assertThatThrownBy(() -> gateway.charge(10f, card(number)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Card number is invalid");
+        assertThat(SandboxPaymentGateway.passesLuhn(number)).isFalse();
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void aMissingCardIsABadRequest() {
+        assertThatThrownBy(() -> gateway.charge(10f, null))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Card details are required");
+    }
+
+    @Requirement("TG-525")
+    @ParameterizedTest
+    @ValueSource(floats = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY})
+    void aNonFiniteAmountCannotBeCharged(float amount) {
+        assertThatThrownBy(() -> gateway.charge(amount, card(SandboxPaymentGateway.APPROVED_CARD)))
+                .isInstanceOf(BadRequestException.class)
+                .hasMessage("Payment amount must be greater than zero");
+    }
+
+    @Requirement("TG-525")
     @ParameterizedTest
     @ValueSource(floats = {0f, -1f})
     void onlyAPositiveAmountCanBeCharged(float amount) {
