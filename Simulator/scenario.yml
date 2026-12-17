@@ -4,10 +4,10 @@ simulation:
   emissionIntervalSeconds: 2
   seed: 42
   faultProbability: 0.0
-  drainPercentPerMinute: 1.5
+  drainPercentPerMinute: 10
   chargePercentPerMinute: 120.0
   tripProbability: 0.0
-  rideSpeedKmh: 72.0
+  rideSpeedKmh: 120.0
 
 hubs:
   - id: "hub-hospital-central"

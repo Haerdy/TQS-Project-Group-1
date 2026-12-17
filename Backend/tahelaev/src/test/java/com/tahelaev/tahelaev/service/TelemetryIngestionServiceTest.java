@@ -31,6 +31,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
@@ -51,6 +52,8 @@ class TelemetryIngestionServiceTest {
     private AlertService alertService;
     @Mock
     private DispatchService dispatchService;
+    @Mock
+    private ParcelService parcelService;
     @Mock
     private RobotService robotService;
     @Mock
@@ -106,6 +109,12 @@ class TelemetryIngestionServiceTest {
         lenient().when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(parcelRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(robotService.toDto(any())).thenReturn(RobotDto.builder().id(robotId).build());
+        lenient().doAnswer(inv -> {
+            Parcel target = inv.getArgument(0);
+            ParcelStatus nextStatus = inv.getArgument(1);
+            target.setStatus(nextStatus);
+            return null;
+        }).when(parcelService).changeStatus(any(Parcel.class), any(ParcelStatus.class));
     }
 
     @Test
@@ -115,7 +124,7 @@ class TelemetryIngestionServiceTest {
 
         telemetryIngestionService.onTelemetryReceived(telemetry);
 
-        verify(fleetCommandPort, timeout(2000)).sendUnlockCommand(fleetId, robotId);
+        verify(fleetCommandPort, timeout(2000)).sendUnlockCommand(fleetId, robotId, null, null);
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);
         assertThat(parcel.getPickupLocation()).isNotNull();
     }
@@ -127,6 +136,7 @@ class TelemetryIngestionServiceTest {
                 fleetId, robotId, Instant.now(), 88.0f, false, 40.6495, -8.6538, null, null, 20.0f);
         telemetryIngestionService.onTelemetryReceived(leavingHub);
 
+        verify(parcelService).changeStatus(parcel, ParcelStatus.IN_TRANSIT);
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.IN_TRANSIT);
         assertThat(robot.getMileageKm()).isGreaterThan(0.9f);
         assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
@@ -137,10 +147,12 @@ class TelemetryIngestionServiceTest {
                 fleetId, robotId, Instant.now(), 85.0f, false, 40.6585, -8.6538, "hub-2", null, 0.0f);
         telemetryIngestionService.onTelemetryReceived(arrivedAtHub);
 
+        verify(parcelService).changeStatus(parcel, ParcelStatus.DELIVERED);
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.DELIVERED);
         assertThat(robot.getCurrentParcel()).isNull();
         assertThat(robot.getMileageKm()).isGreaterThan(1.8f);
         verify(fleetCommandPort).sendLockCommand(fleetId, robotId);
+        verify(parcelStatusStream, org.mockito.Mockito.times(2)).publishTelemetry(eq(1L), any());
 
         // Tick 3: simulator confirms locked at destination hub
         VehicleTelemetry lockedAtHub = new VehicleTelemetry(
@@ -212,7 +224,7 @@ class TelemetryIngestionServiceTest {
 
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);
         assertThat(robot.getStatus()).isEqualTo(RobotStatus.PAUSED);
-        verify(fleetCommandPort, never()).sendUnlockCommand(any(), any());
+        verify(fleetCommandPort, never()).sendUnlockCommand(any(), any(), any(), any());
     }
 
     @Test
@@ -234,12 +246,12 @@ class TelemetryIngestionServiceTest {
     @Test
     void delayedSeedUnlockSkipsWhenRobotPausedOrHandlesExceptionGracefully() {
         robot.setStatus(RobotStatus.PAUSED);
-        ReflectionTestUtils.invokeMethod(telemetryIngestionService, "executeDelayedSeedUnlock", 1L, robotId, fleetId);
-        verify(fleetCommandPort, never()).sendUnlockCommand(fleetId, robotId);
+        ReflectionTestUtils.invokeMethod(telemetryIngestionService, "executeDelayedSeedUnlock", 1L, robotId, fleetId, null, null);
+        verify(fleetCommandPort, never()).sendUnlockCommand(fleetId, robotId, null, null);
 
         robot.setStatus(RobotStatus.EN_ROUTE);
-        doThrow(new RuntimeException("broker down")).when(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
-        ReflectionTestUtils.invokeMethod(telemetryIngestionService, "executeDelayedSeedUnlock", 1L, robotId, fleetId);
-        verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
+        doThrow(new RuntimeException("broker down")).when(fleetCommandPort).sendUnlockCommand(fleetId, robotId, null, null);
+        ReflectionTestUtils.invokeMethod(telemetryIngestionService, "executeDelayedSeedUnlock", 1L, robotId, fleetId, null, null);
+        verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId, null, null);
     }
 }

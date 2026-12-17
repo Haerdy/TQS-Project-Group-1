@@ -11,6 +11,8 @@ import paho.mqtt.client as mqtt
 import yaml
 
 SCHEMA_VERSION = "1.0.0"
+BATTERY_DRAIN_PERCENT_PER_KM = 5.0
+ARRIVAL_THRESHOLD_KM = 0.05
 FAULT_CODES = [
     ("BRAKE_WEAR", "WARNING"),
     ("FLAT_TIRE", "WARNING"),
@@ -38,7 +40,7 @@ def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 class VehicleState:
     def __init__(self, vid: str, hub: dict, battery: float):
         self.id = vid
-        self.battery = float(battery)
+        self.battery = max(0.0, float(battery))
         self.lock_state = "locked"
         self.paused = False
         self.hub_id: str | None = hub["id"]
@@ -47,6 +49,7 @@ class VehicleState:
         self.speed_kmh = 0.0
         self.fault_code: str | None = None
         self.dest_hub: dict | None = None
+        self.dest_coords: tuple[float, float] | None = None
         self.auto_trip = False
 
 
@@ -86,7 +89,7 @@ class FleetSimulator:
     def publish_telemetry(self, v: VehicleState):
         topic = f"fleet/{self.fleet_id}/vehicles/{v.id}/telemetry"
         data = {
-            "batteryPercent": round(v.battery, 2),
+            "batteryPercent": round(max(0.0, v.battery), 2),
             "lockState": v.lock_state,
             "position": {"lat": round(v.lat, 6), "lon": round(v.lon, 6)},
             "hubId": v.hub_id,
@@ -95,7 +98,14 @@ class FleetSimulator:
         }
         self.client.publish(topic, self._envelope("telemetry", v.id, data), qos=1, retain=True)
 
-    def publish_event(self, v: VehicleState, event_type: str, severity: str, fault_code: str | None = None, lock_state: str | None = None):
+    def publish_event(
+        self,
+        v: VehicleState,
+        event_type: str,
+        severity: str,
+        fault_code: str | None = None,
+        lock_state: str | None = None,
+    ):
         topic = f"fleet/{self.fleet_id}/vehicles/{v.id}/events"
         data = {
             "eventType": event_type,
@@ -105,26 +115,53 @@ class FleetSimulator:
         }
         self.client.publish(topic, self._envelope("event", v.id, data), qos=1, retain=False)
 
-    def publish_response(self, vehicle_id: str, command_id: str, status: str, reason: str | None = None):
+    def publish_response(
+        self,
+        vehicle_id: str,
+        command_id: str,
+        command: str,
+        status: str,
+        reason: str | None = None,
+    ):
         topic = f"fleet/{self.fleet_id}/vehicles/{vehicle_id}/responses"
-        data = {"commandId": command_id, "status": status}
-        if reason:
-            data["reason"] = reason
+        data = {
+            "commandId": command_id,
+            "command": command,
+            "status": status,
+            "reason": None if status == "COMPLETED" else reason,
+        }
         self.client.publish(topic, self._envelope("response", vehicle_id, data), qos=1, retain=False)
 
     def _pick_other_hub(self, current_hub_id: str | None) -> dict | None:
         candidates = [h for hid, h in self.hubs.items() if hid != current_hub_id]
         return self.rng.choice(candidates) if candidates else None
 
-    def _start_trip(self, v: VehicleState, auto: bool):
-        dest = self._pick_other_hub(v.hub_id)
+    def _start_trip(
+        self,
+        v: VehicleState,
+        auto: bool,
+        dest_lat: float | None = None,
+        dest_lon: float | None = None,
+    ):
         v.lock_state = "unlocked"
         v.paused = False
-        if dest:
+        v.hub_id = None
+        v.speed_kmh = self.ride_speed_kmh
+        v.auto_trip = auto
+        if dest_lat is not None and dest_lon is not None:
+            v.dest_coords = (float(dest_lat), float(dest_lon))
+            v.dest_hub = None
+        else:
+            dest = self._pick_other_hub(v.hub_id)
             v.dest_hub = dest
-            v.hub_id = None
-            v.speed_kmh = self.ride_speed_kmh
-            v.auto_trip = auto
+            v.dest_coords = (
+                (float(dest["position"]["lat"]), float(dest["position"]["lon"]))
+                if dest
+                else None
+            )
+
+    def _has_active_route(self, v: VehicleState) -> bool:
+        return v.dest_coords is not None or v.dest_hub is not None
 
     def step_vehicle(self, v: VehicleState):
         if v.paused:
@@ -140,18 +177,29 @@ class FleetSimulator:
             v.speed_kmh = 0.0
             self.publish_event(v, "FAULT_RAISED", sev, fault_code=code)
 
-        # Riding between hubs
-        if v.dest_hub is not None and v.fault_code is None:
-            v.battery = max(0.0, v.battery - self.drain_per_min * dt_min)
-            t_lat = float(v.dest_hub["position"]["lat"])
-            t_lon = float(v.dest_hub["position"]["lon"])
+        # Riding toward destination coordinates or hub
+        if self._has_active_route(v) and v.fault_code is None:
+            t_lat, t_lon = (
+                v.dest_coords
+                if v.dest_coords is not None
+                else (float(v.dest_hub["position"]["lat"]), float(v.dest_hub["position"]["lon"]))
+            )
             dist_km = haversine_km(v.lat, v.lon, t_lat, t_lon)
             step_km = self.ride_speed_kmh * dt_hours
+            km_to_travel = min(dist_km, step_km)
+            drain_from_distance = km_to_travel * BATTERY_DRAIN_PERCENT_PER_KM
+            drain_from_time = self.drain_per_min * dt_min
+            v.battery = max(0.0, v.battery - max(drain_from_distance, drain_from_time))
 
-            if dist_km <= step_km or v.battery <= 0.0:
+            if v.battery <= 0.0 and dist_km > step_km:
+                v.speed_kmh = 0.0
+                return
+
+            if dist_km <= step_km or dist_km <= ARRIVAL_THRESHOLD_KM:
                 v.lat, v.lon = t_lat, t_lon
-                v.hub_id = v.dest_hub["id"]
+                v.hub_id = v.dest_hub["id"] if v.dest_hub is not None else None
                 v.dest_hub = None
+                v.dest_coords = None
                 v.speed_kmh = 0.0
                 v.lock_state = "locked"
                 v.auto_trip = False
@@ -187,56 +235,62 @@ class FleetSimulator:
         with self.lock:
             v = self.vehicles.get(vehicle_id)
             if not v:
-                self.publish_response(vehicle_id, command_id, "REJECTED", "UNKNOWN_VEHICLE")
+                self.publish_response(vehicle_id, command_id, action, "REJECTED", "UNKNOWN_VEHICLE")
                 return
 
             expires_at = data.get("expiresAt")
             if expires_at and datetime.now(timezone.utc) > parse_utc(expires_at):
-                self.publish_response(vehicle_id, command_id, "REJECTED", "EXPIRED")
+                self.publish_response(vehicle_id, command_id, action, "REJECTED", "EXPIRED")
                 return
 
             if action == "ping":
-                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
             elif action == "pause":
                 v.paused = True
                 v.speed_kmh = 0.0
                 print(f"[Simulator] Vehicle {vehicle_id} paused at ({v.lat:.6f}, {v.lon:.6f})", flush=True)
-                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)
             elif action == "resume":
                 if v.fault_code is not None:
-                    self.publish_response(vehicle_id, command_id, "REJECTED", "VEHICLE_FAULT")
+                    self.publish_response(vehicle_id, command_id, action, "REJECTED", "VEHICLE_FAULT")
                     return
                 v.paused = False
-                v.speed_kmh = self.ride_speed_kmh if v.dest_hub is not None else 0.0
-                print(f"[Simulator] Vehicle {vehicle_id} resumed -> heading to {v.dest_hub['id'] if v.dest_hub else 'none'}", flush=True)
-                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                v.speed_kmh = self.ride_speed_kmh if self._has_active_route(v) else 0.0
+                print(f"[Simulator] Vehicle {vehicle_id} resumed -> heading to {v.dest_coords or (v.dest_hub['id'] if v.dest_hub else 'none')}", flush=True)
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)
             elif action == "unlock":
                 if v.fault_code is not None:
-                    self.publish_response(vehicle_id, command_id, "REJECTED", "VEHICLE_FAULT")
+                    self.publish_response(vehicle_id, command_id, action, "REJECTED", "VEHICLE_FAULT")
                     return
-                if v.dest_hub is None:
+                dest_lat = data.get("destLat")
+                dest_lon = data.get("destLon")
+                if dest_lat is not None and dest_lon is not None:
+                    self._start_trip(v, auto=False, dest_lat=dest_lat, dest_lon=dest_lon)
+                elif v.dest_hub is None and v.dest_coords is None:
                     self._start_trip(v, auto=False)
                 else:
                     v.auto_trip = False
-                print(f"[Simulator] Vehicle {vehicle_id} unlocked -> heading to {v.dest_hub['id'] if v.dest_hub else 'none'}", flush=True)
-                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                print(f"[Simulator] Vehicle {vehicle_id} unlocked -> heading to {v.dest_coords or (v.dest_hub['id'] if v.dest_hub else 'none')}", flush=True)
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)
             elif action == "lock":
-                if v.hub_id is None:
-                    self.publish_response(vehicle_id, command_id, "REJECTED", "NOT_AT_HUB")
+                if v.hub_id is None and v.dest_coords is None:
+                    self.publish_response(vehicle_id, command_id, action, "REJECTED", "NOT_AT_DESTINATION")
                     return
                 v.lock_state = "locked"
                 v.speed_kmh = 0.0
-                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                v.dest_coords = None
+                v.dest_hub = None
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)
             elif action == "repair":
                 if v.fault_code is not None:
                     cleared = v.fault_code
                     v.fault_code = None
                     self.publish_event(v, "FAULT_CLEARED", "INFO", fault_code=cleared)
-                self.publish_response(vehicle_id, command_id, "COMPLETED")
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)
 
     def run(self, host: str, port: int):

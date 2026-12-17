@@ -26,6 +26,7 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -40,6 +41,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
+@Slf4j
 @Service
 public class DispatchService {
 
@@ -209,6 +211,7 @@ public class DispatchService {
             throw new BusinessRuleViolationException("Only an En route or Paused robot can be recalled to base");
         }
 
+        boolean wasPaused = robot.getStatus() == RobotStatus.PAUSED;
         String effectiveReason = (request.getReason() != null && !request.getReason().isBlank())
                 ? request.getReason().trim()
                 : DEFAULT_RECALL_REASON;
@@ -224,6 +227,18 @@ public class DispatchService {
         recalledRobot.setReturningToBase(true);
         recalledRobot.setStatus(RobotStatus.EN_ROUTE);
         Robot savedRobot = robotRepository.save(recalledRobot);
+
+        if (fleetCommandPort != null) {
+            try {
+                if (wasPaused) {
+                    fleetCommandPort.sendResumeCommand(fleetId, robotId);
+                } else {
+                    fleetCommandPort.sendPingCommand(fleetId, robotId);
+                }
+            } catch (Exception ex) {
+                log.debug("Could not notify fleet command port on recall for robot {}: {}", robotId, ex.getMessage());
+            }
+        }
 
         Parcel updatedParcel = affectedParcelId != null
                 ? parcelRepository.findById(affectedParcelId).orElse(affectedParcel)
@@ -366,7 +381,8 @@ public class DispatchService {
     }
 
     private void assignParcelToRobot(Parcel parcel, Robot robot) {
-        if (robot.getLocation() != null && robot.getLocation().getLatitude() != null && robot.getLocation().getLongitude() != null) {
+        if (parcel.getPickupLocation() == null && robot.getLocation() != null
+                && robot.getLocation().getLatitude() != null && robot.getLocation().getLongitude() != null) {
             parcel.setPickupLocation(new Location(robot.getLocation().getLatitude(), robot.getLocation().getLongitude()));
         }
         robot.setCurrentParcel(parcel);
@@ -455,7 +471,8 @@ public class DispatchService {
         }
 
         Robot selected = bestRobot.get();
-        if (selected.getLocation() != null && selected.getLocation().getLatitude() != null && selected.getLocation().getLongitude() != null) {
+        if (parcel.getPickupLocation() == null && selected.getLocation() != null
+                && selected.getLocation().getLatitude() != null && selected.getLocation().getLongitude() != null) {
             parcel.setPickupLocation(new Location(selected.getLocation().getLatitude(), selected.getLocation().getLongitude()));
         }
         parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);

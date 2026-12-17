@@ -1,7 +1,5 @@
 package com.tahelaev.tahelaev.infrastructure.mqtt;
 
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 import com.hivemq.client.mqtt.MqttClient;
 import com.hivemq.client.mqtt.datatypes.MqttQos;
 import com.hivemq.client.mqtt.mqtt5.Mqtt5AsyncClient;
@@ -17,6 +15,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -54,20 +54,21 @@ public class MqttFleetAdapter implements FleetCommandPort {
                 .serverHost(brokerHost)
                 .serverPort(brokerPort)
                 .automaticReconnectWithDefaultConfig()
+                .addConnectedListener(ctx -> subscribeTopics())
                 .buildAsync();
 
         client.connect()
                 .whenComplete((ack, throwable) -> {
                     if (throwable != null) {
-                        log.error("Failed to connect to MQTT broker {}:{}", brokerHost, brokerPort, throwable);
+                        log.error("Initial MQTT connect to {}:{} failed (automatic reconnect active)", brokerHost, brokerPort, throwable);
                         return;
                     }
                     log.info("Connected to MQTT broker {}:{}", brokerHost, brokerPort);
-                    subscribeTopics();
                 });
     }
 
     private void subscribeTopics() {
+        log.info("Subscribing MQTT topics on {}:{}", brokerHost, brokerPort);
         client.subscribeWith()
                 .topicFilter("fleet/+/vehicles/+/telemetry")
                 .qos(MqttQos.AT_LEAST_ONCE)
@@ -79,6 +80,12 @@ public class MqttFleetAdapter implements FleetCommandPort {
                 .qos(MqttQos.AT_LEAST_ONCE)
                 .callback(publish -> handleEventMessage(new String(publish.getPayloadAsBytes(), StandardCharsets.UTF_8)))
                 .send();
+
+        client.subscribeWith()
+                .topicFilter("fleet/+/vehicles/+/responses")
+                .qos(MqttQos.AT_LEAST_ONCE)
+                .callback(publish -> handleResponseMessage(new String(publish.getPayloadAsBytes(), StandardCharsets.UTF_8)))
+                .send();
     }
 
     void handleTelemetryMessage(String jsonPayload) {
@@ -89,16 +96,17 @@ public class MqttFleetAdapter implements FleetCommandPort {
             Instant timestamp = Instant.parse(root.path("timestamp").asString());
 
             JsonNode data = root.path("data");
-            float battery = (float) data.path("batteryPercent").asDouble();
+            JsonNode batteryNode = data.path("batteryPercent");
+            float battery = batteryNode.isNumber() ? (float) batteryNode.asDouble() : 0.0f;
             boolean locked = "locked".equalsIgnoreCase(data.path("lockState").asString());
 
             JsonNode pos = data.path("position");
-            Double lat = pos.isObject() && pos.has("lat") ? pos.get("lat").asDouble() : null;
-            Double lon = pos.isObject() && pos.has("lon") ? pos.get("lon").asDouble() : null;
+            Double lat = pos.isObject() && pos.hasNonNull("lat") ? pos.get("lat").asDouble() : null;
+            Double lon = pos.isObject() && pos.hasNonNull("lon") ? pos.get("lon").asDouble() : null;
 
             String hubId = data.path("hubId").isNull() ? null : data.path("hubId").asString(null);
             String faultCode = data.path("faultCode").isNull() ? null : data.path("faultCode").asString(null);
-            float speedKmh = (float) data.path("speedKmh").asDouble(0.0);
+            float speedKmh = data.path("speedKmh").isNumber() ? (float) data.path("speedKmh").asDouble() : 0.0f;
 
             telemetryIngestionService.onTelemetryReceived(new VehicleTelemetry(
                     fleetId, vehicleId, timestamp, battery, locked, lat, lon, hubId, faultCode, speedKmh
@@ -125,6 +133,27 @@ public class MqttFleetAdapter implements FleetCommandPort {
             ));
         } catch (Exception ex) {
             log.warn("Discarding invalid MQTT event payload: {}", ex.getMessage());
+        }
+    }
+
+    void handleResponseMessage(String jsonPayload) {
+        try {
+            JsonNode root = objectMapper.readTree(jsonPayload);
+            String vehicleId = root.path("vehicleId").asString("");
+            JsonNode data = root.path("data");
+            String commandId = data.path("commandId").asString("");
+            String command = data.path("command").asString("");
+            String status = data.path("status").asString("");
+            String reason = data.path("reason").isNull() ? null : data.path("reason").asString(null);
+
+            if ("COMPLETED".equalsIgnoreCase(status)) {
+                log.debug("Command {} ({}) completed for vehicle {}", command, commandId, vehicleId);
+            } else {
+                log.warn("Command {} ({}) for vehicle {} returned status={} reason={}",
+                        command, commandId, vehicleId, status, reason);
+            }
+        } catch (Exception ex) {
+            log.warn("Discarding invalid MQTT response payload: {}", ex.getMessage());
         }
     }
 

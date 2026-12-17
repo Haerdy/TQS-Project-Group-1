@@ -25,7 +25,7 @@ services:
       postgres:
         condition: service_healthy
       broker:
-        condition: service_started
+        condition: service_healthy
     ports:
       - "${BACKEND_PORT:-8080}:8080"
 
@@ -49,20 +49,22 @@ services:
 
   broker:
     image: eclipse-mosquitto:2
-    container_name: tahelaev-broker
     restart: unless-stopped
-    ports:
-      - "1883:1883"
     command: mosquitto -c /mosquitto-no-auth.conf
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 2 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
   simulator:
     build:
       context: ./Simulator
       dockerfile: Dockerfile
-    container_name: tahelaev-simulator
     restart: unless-stopped
     depends_on:
-      - broker
+      broker:
+        condition: service_healthy
     environment:
       SIMULATOR_MQTT_HOST: broker
       SIMULATOR_MQTT_PORT: 1883

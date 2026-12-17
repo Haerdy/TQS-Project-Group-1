@@ -622,6 +622,8 @@ public class RobotService {
             totalDistanceKm = parcel.getDeliveryCost().getDistanceKm();
             if (parcel.getStatus() == ParcelStatus.DELIVERED) {
                 traveledDistanceKm = totalDistanceKm;
+            } else if (parcel.getStatus() == ParcelStatus.ASSIGNED) {
+                traveledDistanceKm = 0.0f;
             } else if (parcel.getPickupLocation() != null && robot.getLocation() != null) {
                 double rawKm = DispatchService.distanceToPickupKm(parcel.getPickupLocation(), robot.getLocation());
                 double clampedKm = Math.min(totalDistanceKm.doubleValue(), Math.max(0.0, rawKm));

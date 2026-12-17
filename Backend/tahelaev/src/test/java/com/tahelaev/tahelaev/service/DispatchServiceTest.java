@@ -545,7 +545,7 @@ class DispatchServiceTest {
         when(parcelRepository.findById(4L)).thenReturn(Optional.of(
                 Parcel.builder().id(4L).status(ParcelStatus.ASSIGNED).robot(robot).build()));
         delayedUnlock.invoke(dispatchService, 4L, robotId, fleetId);
-        verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
+        verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId, null, null);
 
         doThrow(new RuntimeException("MQTT down")).when(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
         delayedUnlock.invoke(dispatchService, 4L, robotId, fleetId);
