@@ -66,6 +66,7 @@ public final class BackDoor {
         order.addProperty("deliveryAddress", caller.address);
         order.addProperty("isUrgent", false);
         order.add("items", lines(cart));
+        order.add("payment", approvedCard());
 
         return json(as(caller).post("/api/parcels",
                 RequestOptions.create().setHeader("Content-Type", JSON).setData(order.toString())), 201);
@@ -84,6 +85,16 @@ public final class BackDoor {
     /** Asks to cancel the order as its owner, and returns the answer whatever it is (BR5). */
     public APIResponse tryToCancel(Persona owner, JsonObject order) {
         return as(owner).post("/api/parcels/" + order.get("id").getAsLong() + "/cancel");
+    }
+
+    /** The test card the backend's payment sandbox approves: no real money moves. */
+    private static JsonObject approvedCard() {
+        JsonObject card = new JsonObject();
+        card.addProperty("cardNumber", "4242424242424242");
+        card.addProperty("expiryMonth", 12);
+        card.addProperty("expiryYear", 2099);
+        card.addProperty("cvc", "123");
+        return card;
     }
 
     /** Only which medicine and how many: the server prices, weighs and classifies it (US07, BR3, BR4). */

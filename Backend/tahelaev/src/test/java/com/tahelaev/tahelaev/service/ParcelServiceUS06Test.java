@@ -1,5 +1,13 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.enums.PaymentStatus;
+import com.tahelaev.tahelaev.payment.PaymentDeclinedException;
+import com.tahelaev.tahelaev.PaymentFixture;
+import com.tahelaev.tahelaev.payment.PaymentGateway;
+import com.tahelaev.tahelaev.payment.SandboxPaymentGateway;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
@@ -77,6 +85,10 @@ class ParcelServiceUS06Test {
     /** Geocoding off: the route distance comes from the request, as in the other tests. */
     @Spy
     private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
+
+    @Spy
+    private PaymentGateway paymentGateway = new SandboxPaymentGateway(
+            Clock.fixed(Instant.parse("2026-12-17T10:00:00Z"), ZoneOffset.UTC));
 
     @InjectMocks
     private ParcelService parcelService;
@@ -225,6 +237,44 @@ class ParcelServiceUS06Test {
                 .satisfies(order -> assertThat(order.isUrgent()).isTrue());
     }
 
+    @Requirement("TG-525")
+    @Test
+    void createParcel_chargesTheFrozenTotalToTheCardAndKeepsOnlyItsLastFourDigits() {
+        activeRobots(standard(10f));
+
+        ParcelDto order = parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+
+        assertThat(order.getPayment().getStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(order.getPayment().getAmount()).isEqualTo(49.15f);
+        assertThat(order.getPayment().getCardLast4()).isEqualTo("4242");
+        assertThat(order.getPayment().getReference()).startsWith("sbx_");
+        assertThat(order.getPayment().getRefundedAt()).isNull();
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void createParcel_withADeclinedCard_createsNoOrderAndDispatchesNothing() {
+        activeRobots(standard(10f));
+        ParcelCreateRequestDto request = request(item("Paracetamol 500 mg", 0.1f, false));
+        request.getPayment().setCardNumber(SandboxPaymentGateway.DECLINED_CARD);
+
+        assertThatThrownBy(() -> parcelService.createParcel(request))
+                .isInstanceOf(PaymentDeclinedException.class)
+                .hasMessage("Payment declined: the card was refused");
+        verify(parcelRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void createParcel_refusedByABusinessRule_neverChargesTheCard() {
+        activeRobots(standard(0.05f));
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
+                .isInstanceOf(BusinessRuleViolationException.class);
+        verify(paymentGateway, never()).charge(anyFloat(), any());
+    }
+
     private void activeRobots(Robot... robots) {
         when(robotRepository.findByFleetIdAndLifecycle(fleet.getId(), RobotLifecycle.ACTIVE))
                 .thenReturn(List.of(robots));
@@ -237,6 +287,7 @@ class ParcelServiceUS06Test {
                 .deliveryAddress("Rua das Flores 10, Aveiro")
                 .distanceKm(2f)
                 .items(List.of(items))
+                .payment(PaymentFixture.approved())
                 .build();
     }
 

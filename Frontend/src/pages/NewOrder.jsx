@@ -20,6 +20,9 @@ export default function NewOrder({ user, onCreated }) {
   const [previewError, setPreviewError] = useState(null);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // Payment sandbox: no real money moves. Prefilled with the test card the sandbox approves.
+  const [card, setCard] = useState({ number: '4242 4242 4242 4242', expiry: '12/30', cvc: '123' });
+  const setCardField = (field) => (e) => setCard((c) => ({ ...c, [field]: e.target.value }));
   // Prices, weights and cold-chain needs come from the server's catalogue (US07, BR7).
   const [catalogue, setCatalogue] = useState([]);
   const [catalogueError, setCatalogueError] = useState(null);
@@ -77,6 +80,7 @@ export default function NewOrder({ user, onCreated }) {
         deliveryAddress: destinationDraft,
         isUrgent: urgent,
         items: lines,
+        payment: toPayment(card),
       });
       setCart({});
       onCreated(order);
@@ -161,6 +165,50 @@ export default function NewOrder({ user, onCreated }) {
           </div>
         </Card>
 
+        <Card title="Payment">
+          <Alert kind="info">
+            Sandbox: no real money is charged. Use 4242 4242 4242 4242 to pay, 4000 0000 0000 0002 for a declined
+            card or 4000 0000 0000 9995 for insufficient funds.
+          </Alert>
+          <label className="field">
+            <span>Card number</span>
+            <input
+              className="input"
+              value={card.number}
+              onChange={setCardField('number')}
+              inputMode="numeric"
+              autoComplete="off"
+              required
+            />
+          </label>
+          <div className="row">
+            <label className="field">
+              <span>Expiry (MM/YY)</span>
+              <input
+                className="input"
+                value={card.expiry}
+                onChange={setCardField('expiry')}
+                pattern="\d{2}/\d{2}"
+                placeholder="MM/YY"
+                autoComplete="off"
+                required
+              />
+            </label>
+            <label className="field">
+              <span>CVC</span>
+              <input
+                className="input"
+                value={card.cvc}
+                onChange={setCardField('cvc')}
+                inputMode="numeric"
+                pattern="\d{3,4}"
+                autoComplete="off"
+                required
+              />
+            </label>
+          </div>
+        </Card>
+
         <Card title="Summary">
           {needsCold && <Alert kind="info">❄ Refrigerated transport required</Alert>}
           {!items.length ? (
@@ -215,4 +263,10 @@ export default function NewOrder({ user, onCreated }) {
       </form>
     </div>
   );
+}
+
+/** "MM/YY" from the form to the API's card fields. */
+function toPayment({ number, expiry, cvc }) {
+  const [month, year] = expiry.split('/').map((part) => Number.parseInt(part, 10));
+  return { cardNumber: number, expiryMonth: month, expiryYear: 2000 + year, cvc };
 }
