@@ -11,6 +11,7 @@ import jakarta.servlet.http.HttpSession;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 @RequiredArgsConstructor
@@ -18,6 +19,7 @@ public class AuthService {
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
 
+    @Transactional(readOnly = true)
     public AuthenticatedUser login(String email, String password, HttpSession session) {
         User user = userRepository.findByEmail(email.trim().toLowerCase())
                 .filter(candidate -> passwordEncoder.matches(password, candidate.getPassword()))
@@ -31,10 +33,12 @@ public class AuthService {
         String role;
         java.util.UUID fleetId = null;
         String address = null;
+        String pickupAddress = null;
         if (user instanceof EndUser endUser) {
             role = "END_USER";
             fleetId = endUser.getFleet() == null ? null : endUser.getFleet().getId();
             address = endUser.getAddress();
+            pickupAddress = endUser.getFleet() == null ? null : endUser.getFleet().effectivePickupAddress();
         } else if (user instanceof SystemAdmin admin) {
             role = "SYSTEM_ADMIN";
             fleetId = admin.getFleet() == null ? null : admin.getFleet().getId();
@@ -43,6 +47,6 @@ public class AuthService {
         } else {
             throw new IllegalArgumentException("Unsupported user type");
         }
-        return new AuthenticatedUser(user.getId(), user.getName(), user.getEmail(), role, fleetId, address);
+        return new AuthenticatedUser(user.getId(), user.getName(), user.getEmail(), role, fleetId, address, pickupAddress);
     }
 }

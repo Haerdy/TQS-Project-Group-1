@@ -182,7 +182,8 @@ The testing strategy follows the test pyramid and the practices defined in Secti
   2. Runs **SonarCloud** analysis with a blocking Quality Gate (`-Dsonar.qualitygate.wait=true`) on `dev`/`main` pushes and PRs targeting them.
   3. Automatically imports JUnit XML test execution results into **Xray** (project key `TG`).
   4. Uploads Surefire and JaCoCo reports as workflow artifacts.
-- **CD**: Approved pushes to `main` and `dev` automatically deploy the stack via `docker compose up --build --detach` on a self-hosted runner.
+- **CD**: Pushes to `main` and `dev` automatically deploy the stack via Docker Compose on a self-hosted runner. A merge to protected `main` creates a push to `main`, which triggers its production deployment after CI succeeds.
+- **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend). PostgreSQL is published only on the VM loopback interface, at `5432` for `main` and `15432` for `dev`. Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
 - **Git & Jira Policy**: All contributions follow [`docs/git_and_jira_integration_policy.md`](docs/git_and_jira_integration_policy.md) (one feature branch per story, commit subjects prefixed with `TG-<num>`, mandatory human review, and checklist in [`docs/prTemplate.txt`](docs/prTemplate.txt)).
 
 ---

@@ -21,6 +21,16 @@ public class FleetCreateRequestDto {
     @NotBlank(message = "Fleet name is required")
     private String fleetName;
 
+    @Schema(description = "Hospital pickup address", example = "Av. Artur Ravara, Aveiro")
+    @NotBlank(message = "Pickup address is required")
+    private String pickupAddress;
+
+    /** Optional coordinates of the pickup point; without them dispatch cannot rank robots by distance. */
+    @Schema(description = "Optional pickup point latitude", example = "40.6340")
+    private Double pickupLatitude;
+    @Schema(description = "Optional pickup point longitude", example = "-8.6540")
+    private Double pickupLongitude;
+
     @Schema(description = "Initial System Admin full name", example = "João Pereira")
     @NotBlank(message = "System admin name is required")
     private String systemAdminName;

@@ -34,13 +34,14 @@ class AuthServiceTest {
         UUID userId = UUID.randomUUID();
         UUID fleetId = UUID.randomUUID();
         EndUser user = EndUser.builder().id(userId).name("Customer").email("customer@example.com")
-                .password("encoded").fleet(Fleet.builder().id(fleetId).build()).build();
+                .password("encoded").fleet(Fleet.builder().id(fleetId).fleetName("Hospital Alfa").pickupAddress("Farmácia Alfa").build()).build();
         when(users.findByEmail("customer@example.com")).thenReturn(Optional.of(user));
         when(passwords.matches("secret", "encoded")).thenReturn(true);
 
         AuthenticatedUser result = service.login(" CUSTOMER@example.com ", "secret", session);
 
-        assertEquals(new AuthenticatedUser(userId, "Customer", "customer@example.com", "END_USER", fleetId), result);
+        assertEquals(new AuthenticatedUser(userId, "Customer", "customer@example.com", "END_USER", fleetId,
+                null, "Farmácia Alfa"), result);
         verify(session).setAttribute(AuthenticatedUser.SESSION_ATTRIBUTE, result);
     }
 

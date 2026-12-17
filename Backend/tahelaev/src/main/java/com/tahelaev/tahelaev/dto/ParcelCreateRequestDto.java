@@ -30,10 +30,6 @@ public class ParcelCreateRequestDto {
     @NotNull(message = "Fleet ID is required")
     private UUID fleetId;
 
-    @Schema(description = "Pickup address (e.g. hospital pharmacy)", example = "Central Pharmacy, Building A")
-    @NotBlank(message = "Pickup address is required")
-    private String pickupAddress;
-
     @Schema(description = "Delivery destination address", example = "Rua da Boavista 12, Aveiro")
     @NotBlank(message = "Destination is required")
     private String deliveryAddress;
@@ -47,8 +43,9 @@ public class ParcelCreateRequestDto {
     private boolean isUrgent;
     @Schema(description = "Optional requested pickup deadline")
     private LocalDateTime pickupDeadline;
-    @Schema(description = "Estimated one-way delivery distance in kilometers", example = "2.5")
-    private float distanceKm;
+    /** Only used when geocoding is switched off; otherwise the server measures the route itself. */
+    @Schema(description = "Optional one-way delivery distance in km (used only when geocoding is disabled)", example = "2.5")
+    private Float distanceKm;
 
     @Schema(description = "Medicine items included in the parcel (at least one required)")
     @NotEmpty(message = "Add at least one medicine")

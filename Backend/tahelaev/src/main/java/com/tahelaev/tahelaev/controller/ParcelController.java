@@ -7,6 +7,7 @@ import com.tahelaev.tahelaev.dto.ManualReassignRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelPriorityUpdateDto;
+import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
 import com.tahelaev.tahelaev.service.DispatchService;
 import com.tahelaev.tahelaev.service.ParcelService;
@@ -35,6 +36,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
 
@@ -171,9 +173,19 @@ public class ParcelController {
             @Parameter(description = "Parcel ID") @PathVariable Long id,
             @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user,
             @Parameter(description = "Legacy caller user UUID header (deprecated; use HTTP session)", deprecated = true) @RequestHeader(value = USER_HEADER, required = false) UUID legacyUserId) {
-        if (user != null && "PLATFORM_ADMIN".equals(user.role())) parcelService.getParcelById(id);
-        else parcelService.getParcelForUser(id, callerId(user, legacyUserId));
-        return parcelStatusStream.subscribe(id);
+        ParcelDto parcel = user != null && "PLATFORM_ADMIN".equals(user.role())
+                ? parcelService.getParcelById(id)
+                : parcelService.getParcelForUser(id, callerId(user, legacyUserId));
+        return parcelStatusStream.subscribe(id, currentStatus(parcel));
+    }
+
+    /** The status the page starts from: the latest change on record, or the order itself if none. */
+    private static ParcelStatusChangeDto currentStatus(ParcelDto parcel) {
+        List<ParcelStatusChangeDto> history = parcel.getStatusHistory();
+        LocalDateTime changedAt = history == null || history.isEmpty()
+                ? parcel.getCreatedAt()
+                : history.get(history.size() - 1).getChangedAt();
+        return new ParcelStatusChangeDto(parcel.getStatus(), changedAt);
     }
 
     @Operation(
@@ -303,7 +315,7 @@ public class ParcelController {
     @PostMapping("/{id}/dispatch")
     public ResponseEntity<ParcelDto> dispatchParcel(
             @Parameter(description = "Parcel ID") @PathVariable Long id) {
-        return ResponseEntity.ok(parcelService.toDto(dispatchService.dispatchParcelById(id)));
+        return ResponseEntity.ok(dispatchService.dispatchParcelByIdAndGetDto(id));
     }
 
     @Operation(
@@ -319,9 +331,6 @@ public class ParcelController {
     @PostMapping("/fleet/{fleetId}/dispatch-waiting")
     public ResponseEntity<List<ParcelDto>> dispatchWaitingOrders(
             @Parameter(description = "Fleet UUID") @PathVariable UUID fleetId) {
-        List<ParcelDto> result = dispatchService.processWaitingOrders(fleetId).stream()
-                .map(parcelService::toDto)
-                .toList();
-        return ResponseEntity.ok(result);
+        return ResponseEntity.ok(dispatchService.processWaitingOrdersAndGetDtos(fleetId));
     }
 }

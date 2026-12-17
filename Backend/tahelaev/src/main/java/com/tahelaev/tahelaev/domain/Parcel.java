@@ -92,6 +92,14 @@ public class Parcel {
     })
     private Location pickupLocation;
 
+    /** Geocoded destination, so the simulation can drive to it (null when geocoding is off). */
+    @Embedded
+    @AttributeOverrides({
+            @AttributeOverride(name = "latitude", column = @Column(name = "delivery_latitude")),
+            @AttributeOverride(name = "longitude", column = @Column(name = "delivery_longitude"))
+    })
+    private Location deliveryLocation;
+
     @Column(name = "is_urgent", nullable = false)
     @Builder.Default
     private boolean isUrgent = false;
