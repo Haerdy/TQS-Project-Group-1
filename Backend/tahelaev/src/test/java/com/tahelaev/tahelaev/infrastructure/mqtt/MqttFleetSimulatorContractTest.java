@@ -25,6 +25,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 
@@ -262,7 +263,8 @@ class MqttFleetSimulatorContractTest {
             String hubId, String faultCode, double speedKmh) {
         String hubJson = hubId == null ? "null" : "\"" + hubId + "\"";
         String faultJson = faultCode == null ? "null" : "\"" + faultCode + "\"";
-        return String.format(
+        // Locale.ROOT keeps "." as the decimal separator, so the JSON is valid on any machine locale.
+        return String.format(Locale.ROOT,
                 "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
                 "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
                 "\"data\":{\"batteryPercent\":%.2f,\"lockState\":\"%s\"," +
