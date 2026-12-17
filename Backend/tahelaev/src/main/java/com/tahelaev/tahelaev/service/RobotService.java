@@ -59,7 +59,6 @@ public class RobotService {
     private static final float SAFE_MIN_TEMP_C = 2.0f;
     private static final float SAFE_MAX_TEMP_C = 8.0f;
     private static final float DEFAULT_TARGET_TEMP_C = 4.0f;
-    private static final double SIM_HUB_SPAN_KM = 0.542;
 
     public static boolean isTemperatureInSafeRange(float temperatureC) {
         return temperatureC >= SAFE_MIN_TEMP_C && temperatureC <= SAFE_MAX_TEMP_C;
@@ -625,9 +624,8 @@ public class RobotService {
                 traveledDistanceKm = totalDistanceKm;
             } else if (parcel.getPickupLocation() != null && robot.getLocation() != null) {
                 double rawKm = DispatchService.distanceToPickupKm(parcel.getPickupLocation(), robot.getLocation());
-                double progressRatio = Math.min(1.0, Math.max(0.0, rawKm / SIM_HUB_SPAN_KM));
-                double scaledKm = progressRatio * totalDistanceKm;
-                traveledDistanceKm = Math.round(scaledKm * 1000.0f) / 1000.0f;
+                double clampedKm = Math.min(totalDistanceKm.doubleValue(), Math.max(0.0, rawKm));
+                traveledDistanceKm = Math.round(clampedKm * 1000.0f) / 1000.0f;
             } else {
                 traveledDistanceKm = 0.0f;
             }

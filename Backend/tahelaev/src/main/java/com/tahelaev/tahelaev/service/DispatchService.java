@@ -26,10 +26,7 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import jakarta.annotation.PreDestroy;
-
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
-import org.springframework.context.annotation.Primary;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -501,7 +498,10 @@ public class DispatchService {
             if (assignedRobot.getStatus() == RobotStatus.PAUSED) {
                 return;
             }
-            fleetCommandPort.sendUnlockCommand(fleetId, robotId);
+            Location deliveryLocation = currentParcel.getDeliveryLocation();
+            Double destLat = deliveryLocation != null ? deliveryLocation.getLatitude() : null;
+            Double destLon = deliveryLocation != null ? deliveryLocation.getLongitude() : null;
+            fleetCommandPort.sendUnlockCommand(fleetId, robotId, destLat, destLon);
         } catch (Exception ignored) {
             // Keep dispatch resilient even if MQTT broker is temporarily unavailable
         }

@@ -130,38 +130,55 @@ public class MqttFleetAdapter implements FleetCommandPort {
 
     @Override
     public void sendUnlockCommand(UUID fleetId, UUID vehicleId) {
-        publishCommand(fleetId, vehicleId, "unlock");
+        sendUnlockCommand(fleetId, vehicleId, null, null);
+    }
+
+    @Override
+    public void sendUnlockCommand(UUID fleetId, UUID vehicleId, Double destLat, Double destLon) {
+        Map<String, Object> extraData = new LinkedHashMap<>();
+        if (destLat != null && destLon != null) {
+            extraData.put("destLat", destLat);
+            extraData.put("destLon", destLon);
+        }
+        publishCommand(fleetId, vehicleId, "unlock", extraData);
     }
 
     @Override
     public void sendLockCommand(UUID fleetId, UUID vehicleId) {
-        publishCommand(fleetId, vehicleId, "lock");
+        publishCommand(fleetId, vehicleId, "lock", Map.of());
     }
 
     @Override
     public void sendPauseCommand(UUID fleetId, UUID vehicleId) {
-        publishCommand(fleetId, vehicleId, "pause");
+        publishCommand(fleetId, vehicleId, "pause", Map.of());
     }
 
     @Override
     public void sendResumeCommand(UUID fleetId, UUID vehicleId) {
-        publishCommand(fleetId, vehicleId, "resume");
+        publishCommand(fleetId, vehicleId, "resume", Map.of());
     }
 
     @Override
     public void sendRepairCommand(UUID fleetId, UUID vehicleId) {
-        publishCommand(fleetId, vehicleId, "repair");
+        publishCommand(fleetId, vehicleId, "repair", Map.of());
     }
 
     @Override
     public void sendPingCommand(UUID fleetId, UUID vehicleId) {
-        publishCommand(fleetId, vehicleId, "ping");
+        publishCommand(fleetId, vehicleId, "ping", Map.of());
     }
 
     String buildCommandPayload(UUID fleetId, UUID vehicleId) {
+        return buildCommandPayload(fleetId, vehicleId, Map.of());
+    }
+
+    String buildCommandPayload(UUID fleetId, UUID vehicleId, Map<String, Object> extraData) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("commandId", UUID.randomUUID().toString());
         data.put("expiresAt", Instant.now().plus(2, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS).toString());
+        if (extraData != null && !extraData.isEmpty()) {
+            data.putAll(extraData);
+        }
 
         Map<String, Object> envelope = new LinkedHashMap<>();
         envelope.put("schemaVersion", SCHEMA_VERSION);
@@ -175,14 +192,14 @@ public class MqttFleetAdapter implements FleetCommandPort {
         return objectMapper.writeValueAsString(envelope);
     }
 
-    private void publishCommand(UUID fleetId, UUID vehicleId, String action) {
+    private void publishCommand(UUID fleetId, UUID vehicleId, String action, Map<String, Object> extraData) {
         if (client == null || fleetId == null || vehicleId == null) {
             log.warn("Cannot publish {} command: MQTT client or IDs are null", action);
             return;
         }
         try {
             String topic = String.format("fleet/%s/vehicles/%s/commands/%s", fleetId, vehicleId, action);
-            String payload = buildCommandPayload(fleetId, vehicleId);
+            String payload = buildCommandPayload(fleetId, vehicleId, extraData);
             log.info("Publishing MQTT command {} to topic {}", action, topic);
             client.publishWith()
                     .topic(topic)

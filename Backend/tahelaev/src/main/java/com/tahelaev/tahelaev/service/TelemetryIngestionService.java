@@ -17,7 +17,6 @@ import com.tahelaev.tahelaev.repository.RobotRepository;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -222,15 +221,18 @@ public class TelemetryIngestionService {
             Long parcelId = parcel.getId();
             UUID robotId = robot.getId();
             UUID fleetId = robot.getFleet().getId();
+            Location deliveryLocation = parcel.getDeliveryLocation();
+            Double destLat = deliveryLocation != null ? deliveryLocation.getLatitude() : null;
+            Double destLon = deliveryLocation != null ? deliveryLocation.getLongitude() : null;
             seedUnlockScheduler.schedule(
-                    () -> executeDelayedSeedUnlock(parcelId, robotId, fleetId),
+                    () -> executeDelayedSeedUnlock(parcelId, robotId, fleetId, destLat, destLon),
                     Math.max(0L, unlockDelaySeconds),
                     TimeUnit.SECONDS
             );
         }
     }
 
-    private void executeDelayedSeedUnlock(Long parcelId, UUID robotId, UUID fleetId) {
+    private void executeDelayedSeedUnlock(Long parcelId, UUID robotId, UUID fleetId, Double destLat, Double destLon) {
         try {
             Optional<Parcel> parcelOpt = parcelRepository.findById(parcelId);
             if (parcelOpt.isEmpty()) {
@@ -248,7 +250,10 @@ public class TelemetryIngestionService {
                 log.debug("Skipping delayed seed unlock for parcel {} because robot {} is PAUSED", parcelId, robotId);
                 return;
             }
-            fleetCommandPort.sendUnlockCommand(fleetId, robotId);
+            Location deliveryLocation = currentParcel.getDeliveryLocation();
+            Double targetLat = destLat != null ? destLat : (deliveryLocation != null ? deliveryLocation.getLatitude() : null);
+            Double targetLon = destLon != null ? destLon : (deliveryLocation != null ? deliveryLocation.getLongitude() : null);
+            fleetCommandPort.sendUnlockCommand(fleetId, robotId, targetLat, targetLon);
         } catch (Exception ex) {
             log.debug("Delayed seed unlock failed for parcel {} / robot {}: {}", parcelId, robotId, ex.getMessage());
         } finally {

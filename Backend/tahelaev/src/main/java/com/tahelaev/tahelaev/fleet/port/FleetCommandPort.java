@@ -9,7 +9,11 @@ import java.util.UUID;
  */
 public interface FleetCommandPort {
 
-    void sendUnlockCommand(UUID fleetId, UUID vehicleId);
+    default void sendUnlockCommand(UUID fleetId, UUID vehicleId) {
+        sendUnlockCommand(fleetId, vehicleId, null, null);
+    }
+
+    void sendUnlockCommand(UUID fleetId, UUID vehicleId, Double destLat, Double destLon);
 
     void sendLockCommand(UUID fleetId, UUID vehicleId);
 
