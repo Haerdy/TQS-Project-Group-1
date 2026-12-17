@@ -25,6 +25,7 @@ import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Lazy;
@@ -37,6 +38,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 @Service
 @RequiredArgsConstructor
@@ -48,6 +52,7 @@ public class DispatchService {
     static final String NO_ROBOTS_AVAILABLE_MESSAGE = "No robots available";
     static final String DEFAULT_MALFUNCTION_REASON = "Robot malfunction during delivery";
     public static final String DEFAULT_RECALL_REASON = "Recalled by System Admin";
+    static final long UNLOCK_DELAY_SECONDS = 10L;
     private static final double EARTH_RADIUS_KM = 6371.0;
 
     private final RobotRepository robotRepository;
@@ -62,6 +67,17 @@ public class DispatchService {
     @Lazy
     @Autowired(required = false)
     private FleetCommandPort fleetCommandPort;
+
+    private final ScheduledExecutorService unlockScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "dispatch-unlock-delay");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @PreDestroy
+    public void shutdownScheduler() {
+        unlockScheduler.shutdownNow();
+    }
 
     @Transactional
     public boolean dispatchOrder(Parcel parcel) {
@@ -341,7 +357,7 @@ public class DispatchService {
         parcelService.changeStatus(parcel, ParcelStatus.ASSIGNED);
         robotRepository.save(robot);
         parcelRepository.save(parcel);
-        sendUnlockCommand(robot);
+        scheduleUnlockCommand(parcel, robot);
     }
 
     private void validateRobotEligibility(Robot robot, Parcel parcel) {
@@ -432,17 +448,36 @@ public class DispatchService {
 
         robotRepository.save(selected);
         parcelRepository.save(parcel);
-        sendUnlockCommand(selected);
+        scheduleUnlockCommand(parcel, selected);
         return true;
     }
 
-    private void sendUnlockCommand(Robot robot) {
-        if (fleetCommandPort != null && robot.getFleet() != null) {
-            try {
-                fleetCommandPort.sendUnlockCommand(robot.getFleet().getId(), robot.getId());
-            } catch (Exception ignored) {
-                // Keep dispatch resilient even if MQTT broker is temporarily unavailable
+    private void scheduleUnlockCommand(Parcel parcel, Robot robot) {
+        if (fleetCommandPort == null || parcel == null || parcel.getId() == null || robot == null || robot.getId() == null || robot.getFleet() == null) {
+            return;
+        }
+        Long parcelId = parcel.getId();
+        UUID robotId = robot.getId();
+        UUID fleetId = robot.getFleet().getId();
+        unlockScheduler.schedule(() -> executeDelayedUnlock(parcelId, robotId, fleetId), UNLOCK_DELAY_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private void executeDelayedUnlock(Long parcelId, UUID robotId, UUID fleetId) {
+        try {
+            Optional<Parcel> parcelOpt = parcelRepository.findById(parcelId);
+            if (parcelOpt.isEmpty()) {
+                return;
             }
+            Parcel currentParcel = parcelOpt.get();
+            if (currentParcel.getStatus() != ParcelStatus.ASSIGNED) {
+                return;
+            }
+            if (currentParcel.getRobot() == null || !robotId.equals(currentParcel.getRobot().getId())) {
+                return;
+            }
+            fleetCommandPort.sendUnlockCommand(fleetId, robotId);
+        } catch (Exception ignored) {
+            // Keep dispatch resilient even if MQTT broker is temporarily unavailable
         }
     }
 

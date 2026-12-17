@@ -29,6 +29,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -67,18 +68,11 @@ class TelemetryIngestionServiceTest {
     void setUp() {
         ReflectionTestUtils.setField(telemetryIngestionService, "fleetCommandPort", fleetCommandPort);
         ReflectionTestUtils.setField(telemetryIngestionService, "parcelStatusStream", parcelStatusStream);
+        ReflectionTestUtils.setField(telemetryIngestionService, "unlockDelaySeconds", 0L);
 
         fleetId = UUID.randomUUID();
         robotId = UUID.randomUUID();
         fleet = Fleet.builder().id(fleetId).fleetName("Hospital Alfa").build();
-
-        parcel = Parcel.builder()
-                .id(1L)
-                .trackingCode("TL-001")
-                .status(ParcelStatus.ASSIGNED)
-                .statusHistory(new ArrayList<>())
-                .fleet(fleet)
-                .build();
 
         robot = Standard.builder()
                 .id(robotId)
@@ -89,10 +83,21 @@ class TelemetryIngestionServiceTest {
                 .mileageKm(0.0f)
                 .location(new Location(40.6405, -8.6538))
                 .fleet(fleet)
-                .currentParcel(parcel)
                 .build();
 
+        parcel = Parcel.builder()
+                .id(1L)
+                .trackingCode("TL-001")
+                .status(ParcelStatus.ASSIGNED)
+                .statusHistory(new ArrayList<>())
+                .fleet(fleet)
+                .robot(robot)
+                .build();
+
+        robot.setCurrentParcel(parcel);
+
         lenient().when(robotRepository.findByIdAndFleetId(robotId, fleetId)).thenReturn(Optional.of(robot));
+        lenient().when(parcelRepository.findById(1L)).thenReturn(Optional.of(parcel));
         lenient().when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(parcelRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         lenient().when(robotService.toDto(any())).thenReturn(RobotDto.builder().id(robotId).build());
@@ -105,7 +110,7 @@ class TelemetryIngestionServiceTest {
 
         telemetryIngestionService.onTelemetryReceived(telemetry);
 
-        verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
+        verify(fleetCommandPort, timeout(2000)).sendUnlockCommand(fleetId, robotId);
         assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);
     }
 

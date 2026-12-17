@@ -14,9 +14,11 @@ import com.tahelaev.tahelaev.fleet.port.VehicleTelemetry;
 import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +26,12 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
@@ -31,6 +39,9 @@ import java.util.Optional;
 public class TelemetryIngestionService {
 
     static final float LOW_BATTERY_THRESHOLD = 20.0f;
+
+    @Value("${tahelaev.unlock-delay-seconds:10}")
+    private long unlockDelaySeconds = 10L;
 
     private final RobotRepository robotRepository;
     private final ParcelRepository parcelRepository;
@@ -46,6 +57,19 @@ public class TelemetryIngestionService {
 
     @Autowired(required = false)
     private ParcelStatusStream parcelStatusStream;
+
+    private final Set<Long> pendingSeedUnlockParcels = ConcurrentHashMap.newKeySet();
+
+    private final ScheduledExecutorService seedUnlockScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "telemetry-seed-unlock-delay");
+        t.setDaemon(true);
+        return t;
+    });
+
+    @PreDestroy
+    public void shutdownScheduler() {
+        seedUnlockScheduler.shutdownNow();
+    }
 
     @Transactional
     public void onTelemetryReceived(VehicleTelemetry telemetry) {
@@ -119,6 +143,10 @@ public class TelemetryIngestionService {
             return;
         }
 
+        if (parcel.getStatus() != ParcelStatus.ASSIGNED && parcel.getId() != null) {
+            pendingSeedUnlockParcels.remove(parcel.getId());
+        }
+
         if (parcel.getPickupLocation() == null && robot.getLocation() != null) {
             parcel.setPickupLocation(Location.builder()
                     .latitude(robot.getLocation().getLatitude())
@@ -129,6 +157,9 @@ public class TelemetryIngestionService {
 
         // Quando o veículo sai do hub (hubId == null), avança ASSIGNED -> IN_TRANSIT
         if (parcel.getStatus() == ParcelStatus.ASSIGNED && telemetry.hubId() == null) {
+            if (parcel.getId() != null) {
+                pendingSeedUnlockParcels.remove(parcel.getId());
+            }
             parcel.setStatus(ParcelStatus.IN_TRANSIT);
             if (parcel.getStatusHistory() != null) {
                 parcel.getStatusHistory().add(ParcelStatusChange.builder()
@@ -165,15 +196,42 @@ public class TelemetryIngestionService {
             return;
         }
 
-        // Encomendas ASSIGNED (incluindo as do seed inicial) enquanto o robô está no hub: pede unlock ao simulador
-        if (parcel.getStatus() == ParcelStatus.ASSIGNED && telemetry.hubId() != null) {
-            if (fleetCommandPort != null && robot.getFleet() != null) {
-                try {
-                    fleetCommandPort.sendUnlockCommand(robot.getFleet().getId(), robot.getId());
-                } catch (Exception ex) {
-                    log.debug("Unlock command failed for robot {}: {}", robot.getId(), ex.getMessage());
-                }
+        // Encomendas ASSIGNED (incluindo as do seed inicial) enquanto o robô está no hub: agenda unlock após 10s
+        if (parcel.getStatus() == ParcelStatus.ASSIGNED
+                && telemetry.hubId() != null
+                && parcel.getId() != null
+                && robot.getFleet() != null
+                && fleetCommandPort != null
+                && pendingSeedUnlockParcels.add(parcel.getId())) {
+            Long parcelId = parcel.getId();
+            UUID robotId = robot.getId();
+            UUID fleetId = robot.getFleet().getId();
+            seedUnlockScheduler.schedule(
+                    () -> executeDelayedSeedUnlock(parcelId, robotId, fleetId),
+                    Math.max(0L, unlockDelaySeconds),
+                    TimeUnit.SECONDS
+            );
+        }
+    }
+
+    private void executeDelayedSeedUnlock(Long parcelId, UUID robotId, UUID fleetId) {
+        try {
+            Optional<Parcel> parcelOpt = parcelRepository.findById(parcelId);
+            if (parcelOpt.isEmpty()) {
+                return;
             }
+            Parcel currentParcel = parcelOpt.get();
+            if (currentParcel.getStatus() != ParcelStatus.ASSIGNED) {
+                return;
+            }
+            if (currentParcel.getRobot() == null || !robotId.equals(currentParcel.getRobot().getId())) {
+                return;
+            }
+            fleetCommandPort.sendUnlockCommand(fleetId, robotId);
+        } catch (Exception ex) {
+            log.debug("Delayed seed unlock failed for parcel {} / robot {}: {}", parcelId, robotId, ex.getMessage());
+        } finally {
+            pendingSeedUnlockParcels.remove(parcelId);
         }
     }
 
