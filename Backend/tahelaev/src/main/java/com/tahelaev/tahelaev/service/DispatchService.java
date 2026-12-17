@@ -130,7 +130,7 @@ public class DispatchService {
     }
 
     /**
-- Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
+     * Processes waiting CREATED orders for a fleet in priority order: Urgent first, then oldest first (BR11).
      */
     @Transactional
     public List<Parcel> processWaitingOrders(UUID fleetId) {
