@@ -38,7 +38,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionStatus;
 
+import java.lang.reflect.Method;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -59,6 +62,7 @@ import static org.mockito.ArgumentMatchers.anyFloat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -986,5 +990,128 @@ class SimulationServiceTest {
         assertEquals(RobotStatus.OFFLINE, freeRoamNullFields.getStatus());
         assertEquals(10.0f, chargingNullBattery.getBattery(), 0.01f);
         verify(alertService, never()).createAlert(any(), eq(freeRoamId), any(), any(), anyFloat());
+    }
+
+    @Test
+    void getRobotFleetId_coversWithFleetWithoutFleetAndNotFound() {
+        UUID withFleetId = UUID.randomUUID();
+        UUID withoutFleetId = UUID.randomUUID();
+        UUID missingId = UUID.randomUUID();
+
+        Robot withFleet = Standard.builder().id(withFleetId).fleet(fleetAlpha).build();
+        Robot withoutFleet = Standard.builder().id(withoutFleetId).fleet(null).build();
+
+        when(robotRepository.findById(withFleetId)).thenReturn(Optional.of(withFleet));
+        when(robotRepository.findById(withoutFleetId)).thenReturn(Optional.of(withoutFleet));
+        when(robotRepository.findById(missingId)).thenReturn(Optional.empty());
+
+        assertEquals(fleetAlphaId, simulationService.getRobotFleetId(withFleetId));
+        assertNull(simulationService.getRobotFleetId(withoutFleetId));
+        assertThrows(ResourceNotFoundException.class, () -> simulationService.getRobotFleetId(missingId));
+    }
+
+    @Test
+    void setTransactionManager_executesInsideTransactionTemplate() {
+        PlatformTransactionManager txManager = mock(PlatformTransactionManager.class);
+        TransactionStatus txStatus = mock(TransactionStatus.class);
+        when(txManager.getTransaction(any())).thenReturn(txStatus);
+
+        simulationService.setTransactionManager(null);
+        simulationService.setTransactionManager(txManager);
+
+        when(robotRepository.findAll()).thenReturn(List.of());
+        SimulationTickResultDto result = simulationService.tick();
+        assertEquals(1L, result.getTickNumber());
+        verify(txManager).getTransaction(any());
+        verify(txManager).commit(txStatus);
+    }
+
+    @Test
+    void completeLeg_whenUpdateThrowsAndBatteryIsLow_sendsRobotToCharging() {
+        Parcel parcel = Parcel.builder()
+                .id(7L)
+                .status(ParcelStatus.IN_TRANSIT)
+                .deliveryCost(DeliveryCost.builder().distanceKm(0.25f).build())
+                .build();
+        Robot robot = Standard.builder()
+                .id(UUID.randomUUID()).name("R-LOW").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(15.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6400, -8.6600))
+                .currentParcel(parcel)
+                .build();
+        when(parcelService.updateStatus(eq(7L), any())).thenThrow(new ResourceNotFoundException("gone"));
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        RobotDto after = simulationService.tick().getRobots().get(0);
+        assertEquals(RobotStatus.CHARGING, after.getStatus());
+        assertNull(robot.getCurrentParcel());
+    }
+
+    @Test
+    void ensureRouteIfAssignedParcel_whenPickupLocationIsNull_usesRobotCurrentLocation() {
+        Parcel parcel = Parcel.builder()
+                .id(8L)
+                .status(ParcelStatus.ASSIGNED)
+                .pickupLocation(null)
+                .deliveryCost(DeliveryCost.builder().distanceKm(0.5f).build())
+                .build();
+        Robot robot = Standard.builder()
+                .id(UUID.randomUUID()).name("R-NOPICK").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .battery(80.0f).mileageKm(0.0f).maxSpeedKm(20.0f).maxWeight(10.0f).cargoSpaceLiters(40.0)
+                .location(new Location(40.6400, -8.6600))
+                .currentParcel(parcel)
+                .build();
+        parcel.setRobot(robot);
+        answerStatusChanges(parcel, robot);
+
+        when(robotRepository.findAll()).thenReturn(List.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        simulationService.start(SimulationStartRequestDto.builder()
+                .seed(42L)
+                .malfunctionProbabilityPerTick(0.0)
+                .build());
+
+        simulationService.tick();
+        assertEquals(ParcelStatus.IN_TRANSIT, parcel.getStatus());
+        assertEquals(40.6400, robot.getLocation().getLatitude(), 1e-6);
+    }
+
+    @Test
+    void completeAssignedDelivery_coversLegacyHelperBranches() throws Exception {
+        Method method = SimulationService.class.getDeclaredMethod(
+                "completeAssignedDelivery", Robot.class);
+        method.setAccessible(true);
+
+        // 1. Robot sem parcel
+        Robot noParcel = Standard.builder().id(UUID.randomUUID()).currentParcel(null).build();
+        method.invoke(simulationService, noParcel);
+
+        // 2. Parcel já DELIVERED
+        Parcel delivered = Parcel.builder().id(9L).status(ParcelStatus.DELIVERED).build();
+        Robot withDelivered = Standard.builder().id(UUID.randomUUID()).currentParcel(delivered).build();
+        method.invoke(simulationService, withDelivered);
+        assertNull(withDelivered.getCurrentParcel());
+
+        // 3. Parcel ativo com statusHistory
+        Parcel active = Parcel.builder()
+                .id(10L)
+                .status(ParcelStatus.IN_TRANSIT)
+                .statusHistory(new ArrayList<>())
+                .build();
+        Robot withActive = Standard.builder().id(UUID.randomUUID()).currentParcel(active).build();
+        method.invoke(simulationService, withActive);
+        assertEquals(ParcelStatus.DELIVERED, active.getStatus());
+        assertEquals(1, active.getStatusHistory().size());
+        assertNull(withActive.getCurrentParcel());
+        verify(parcelRepository).save(active);
     }
 }
