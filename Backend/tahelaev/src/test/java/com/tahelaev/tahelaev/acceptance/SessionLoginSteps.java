@@ -83,7 +83,8 @@ public class SessionLoginSteps {
         assertThat(lastResult.getResponse().getStatus()).isEqualTo(200);
         String body = lastResult.getResponse().getContentAsString();
         assertThat(body).contains("\"role\":\"" + role + "\"")
-                .contains("\"fleetId\":\"" + fleet.getId() + "\"");
+                .contains("\"fleetId\":\"" + fleet.getId() + "\"")
+                .contains("\"fleetName\":\"" + hospital + suffix + "\"");
     }
 
     @And("GET \\/api\\/auth\\/me returns my name, my fleet and my address {string}")
@@ -93,6 +94,7 @@ public class SessionLoginSteps {
         String body = me.getResponse().getContentAsString();
         assertThat(body).contains("Maria Silva")
                 .contains("\"fleetId\":\"" + fleet.getId() + "\"")
+                .contains("\"fleetName\":\"" + fleet.getFleetName() + "\"")
                 .contains("\"address\":\"" + address + "\"");
     }
 

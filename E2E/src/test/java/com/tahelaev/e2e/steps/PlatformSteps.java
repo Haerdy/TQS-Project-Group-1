@@ -75,6 +75,16 @@ public class PlatformSteps {
         assertThat(page.getByText("No robots match.")).isVisible();
     }
 
+    /** The name comes from the server: a hospital onboarded through US01 is not in any list the web app ships with. */
+    @Then("its System Admin sees the new hospital's name in the menu and on its orders")
+    public void itsAdminSeesTheHospitalName() {
+        assertThat(page.getByRole(AriaRole.COMPLEMENTARY)).containsText(hospital);
+        assertThat(page.getByRole(AriaRole.COMPLEMENTARY)).not().containsText("Unknown hospital");
+        orders.openHospitalOrders();
+        assertThat(page.getByRole(AriaRole.HEADING, new Page.GetByRoleOptions().setName("Orders · " + hospital)))
+                .isVisible();
+    }
+
     @When("I open support for {string}")
     public void iOpenSupportFor(String hospital) {
         platform.openSupport(hospital);
@@ -124,6 +134,23 @@ public class PlatformSteps {
     public void iGenerateTheReport(String hospitalName) {
         platform.openRevenue();
         platform.generateReport(hospitalName, month.toString());
+    }
+
+    @When("I generate the revenue report of the new hospital for this month")
+    public void iGenerateTheReportOfTheNewHospital() {
+        assertThat(platform.notice("\"" + hospital + "\" created.")).isVisible();
+        month = YearMonth.now();
+        platform.openRevenue();
+        platform.generateReport(hospital, month.toString());
+    }
+
+    /** Nothing was delivered by the new hospital, so the report holds zeros rather than an error. */
+    @Then("the report shows that the new hospital used no robots and owes nothing yet")
+    public void theNewHospitalsReportIsEmpty() {
+        assertThat(platform.figureValue("robots used")).hasText("0");
+        assertThat(platform.figureValue("robot fees")).hasText(Euro.amount(0));
+        assertThat(platform.figureValue("platform % revenue")).hasText(Euro.amount(0));
+        assertThat(platform.figureValue("total")).hasText(Euro.amount(0));
     }
 
     /**

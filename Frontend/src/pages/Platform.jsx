@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { FLEETS } from '../seed';
 import { Alert, Card, Empty, euro, useLoad } from '../components/ui';
 
 /** US01: onboard hospitals (tenants) with their first System Admin. */
@@ -31,12 +30,12 @@ export function Hospitals({ user, onSupport }) {
     }
   };
 
-  const fleets = data || FLEETS;
+  const fleets = data || [];
 
   return (
     <div className="grid-2">
       <Card title="Hospitals">
-        {error && <Alert kind="warn">Showing demo hospitals — {error}</Alert>}
+        {error && <Alert kind="warn">{error}</Alert>}
         {!fleets.length ? (
           <Empty>No hospitals yet.</Empty>
         ) : (
@@ -82,7 +81,10 @@ export function Hospitals({ user, onSupport }) {
 /** US12: monthly revenue report per hospital. */
 export function Reports() {
   const now = new Date();
-  const [fleetId, setFleetId] = useState(FLEETS[0].id);
+  // Hospitals come from the server so that ones onboarded through US01 can be reported on too.
+  const { data: fleets, error: fleetsError } = useLoad(() => api.fleets(), []);
+  const [selectedFleetId, setFleetId] = useState('');
+  const fleetId = selectedFleetId || fleets?.[0]?.id || '';
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
   const [report, setReport] = useState(null);
   const [error, setError] = useState(null);
@@ -91,6 +93,7 @@ export function Reports() {
     e.preventDefault();
     setError(null);
     setReport(null);
+    if (!fleetId) return;
     const [y, m] = month.split('-').map(Number);
     try {
       setReport(await api.monthlyReport(fleetId, y, m));
@@ -105,16 +108,17 @@ export function Reports() {
         <form className="row wrap" onSubmit={load}>
           <label className="field">
             <span>Hospital</span>
-            <select className="input" value={fleetId} onChange={(e) => setFleetId(e.target.value)}>
-              {FLEETS.map((f) => <option key={f.id} value={f.id}>{f.fleetName}</option>)}
+            <select className="input" value={fleetId} onChange={(e) => setFleetId(e.target.value)} disabled={!fleets?.length}>
+              {(fleets || []).map((f) => <option key={f.id} value={f.id}>{f.fleetName}</option>)}
             </select>
           </label>
           <label className="field">
             <span>Month</span>
             <input className="input" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
           </label>
-          <button className="btn btn-primary align-end">Generate</button>
+          <button className="btn btn-primary align-end" disabled={!fleetId}>Generate</button>
         </form>
+        {fleetsError && <Alert kind="warn">{fleetsError}</Alert>}
         <Alert onClose={() => setError(null)}>{error}</Alert>
       </Card>
       {report && (

@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { FLEETS } from '../seed';
 import { Alert, Card, euro } from '../components/ui';
 
 /** US06 (build and confirm an order) + US07 (itemized price preview). */
 export default function NewOrder({ user, onCreated }) {
-  const fleet = FLEETS.find((f) => f.id === user.fleetId);
   const [cart, setCart] = useState({}); // name -> quantity
   // The hospital sets where its robots collect orders; the server ignores any pickup sent by the client.
-  const pickup = user.pickupAddress ?? fleet?.pickup ?? fleet?.fleetName ?? '';
+  const pickup = user.pickupAddress ?? user.fleetName ?? '';
   // The typed text, and the address actually priced. The server geocodes the destination and measures
   // the route itself (BR7); Nominatim's policy forbids lookups on every keystroke, so the priced address
   // only changes when the field loses focus.
