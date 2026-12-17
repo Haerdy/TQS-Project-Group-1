@@ -105,7 +105,8 @@ class SimulationServiceTest {
                 robotLifecycleLogRepository,
                 parcelRepository,
                 liveUpdatePublisher,
-                Clock.fixed(Instant.parse("2026-11-15T10:41:00Z"), ZoneId.of("UTC")));
+                Clock.fixed(Instant.parse("2026-11-15T10:41:00Z"), ZoneId.of("UTC")),
+                null);
         simulationService = new SimulationService(
                 robotRepository, parcelRepository, robotService, alertService, dispatchService, parcelService);
         fleetAlphaId = UUID.randomUUID();

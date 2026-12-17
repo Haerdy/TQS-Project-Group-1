@@ -15,9 +15,9 @@ import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
@@ -35,7 +35,6 @@ import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class TelemetryIngestionService {
 
     static final float LOW_BATTERY_THRESHOLD = 20.0f;
@@ -50,10 +49,7 @@ public class TelemetryIngestionService {
     private final DispatchService dispatchService;
     private final RobotService robotService;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
-
-    @Lazy
-    @Autowired(required = false)
-    private FleetCommandPort fleetCommandPort;
+    private final FleetCommandPort fleetCommandPort;
 
     @Autowired(required = false)
     private ParcelStatusStream parcelStatusStream;
@@ -65,6 +61,26 @@ public class TelemetryIngestionService {
         t.setDaemon(true);
         return t;
     });
+
+    public TelemetryIngestionService(
+            RobotRepository robotRepository,
+            ParcelRepository parcelRepository,
+            AlertRepository alertRepository,
+            AlertService alertService,
+            DispatchService dispatchService,
+            RobotService robotService,
+            FleetLiveUpdatePublisher liveUpdatePublisher,
+            @Lazy @Qualifier("noOpFleetCommandAdapter") FleetCommandPort fleetCommandPort
+    ) {
+        this.robotRepository = robotRepository;
+        this.parcelRepository = parcelRepository;
+        this.alertRepository = alertRepository;
+        this.alertService = alertService;
+        this.dispatchService = dispatchService;
+        this.robotService = robotService;
+        this.liveUpdatePublisher = liveUpdatePublisher;
+        this.fleetCommandPort = fleetCommandPort;
+    }
 
     @PreDestroy
     public void shutdownScheduler() {

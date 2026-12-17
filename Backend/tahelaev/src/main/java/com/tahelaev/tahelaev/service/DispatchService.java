@@ -26,8 +26,7 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import jakarta.annotation.PreDestroy;
-import lombok.RequiredArgsConstructor;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -43,7 +42,6 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
 @Service
-@RequiredArgsConstructor
 public class DispatchService {
 
     static final double MIN_BOOKING_BATTERY = 20.0;
@@ -64,15 +62,37 @@ public class DispatchService {
     private final DispatchOverrideLogRepository dispatchOverrideLogRepository;
     private final RobotService robotService;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
-    @Lazy
-    @Autowired(required = false)
-    private FleetCommandPort fleetCommandPort;
+    private final FleetCommandPort fleetCommandPort;
 
     private final ScheduledExecutorService unlockScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "dispatch-unlock-delay");
         t.setDaemon(true);
         return t;
     });
+
+    public DispatchService(
+            RobotRepository robotRepository,
+            ParcelRepository parcelRepository,
+            AlertRepository alertRepository,
+            AlertService alertService,
+            ParcelService parcelService,
+            SystemAdminRepository systemAdminRepository,
+            DispatchOverrideLogRepository dispatchOverrideLogRepository,
+            RobotService robotService,
+            FleetLiveUpdatePublisher liveUpdatePublisher,
+            @Lazy @Qualifier("noOpFleetCommandAdapter") FleetCommandPort fleetCommandPort
+    ) {
+        this.robotRepository = robotRepository;
+        this.parcelRepository = parcelRepository;
+        this.alertRepository = alertRepository;
+        this.alertService = alertService;
+        this.parcelService = parcelService;
+        this.systemAdminRepository = systemAdminRepository;
+        this.dispatchOverrideLogRepository = dispatchOverrideLogRepository;
+        this.robotService = robotService;
+        this.liveUpdatePublisher = liveUpdatePublisher;
+        this.fleetCommandPort = fleetCommandPort;
+    }
 
     @PreDestroy
     public void shutdownScheduler() {

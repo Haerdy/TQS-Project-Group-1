@@ -65,7 +65,8 @@ public class RobotLifecycleSteps {
                 robotLifecycleLogRepository,
                 mock(ParcelRepository.class),
                 mock(FleetLiveUpdatePublisher.class),
-                Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC)
+                Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC),
+                null
         );
         resultDto = null;
         caughtException = null;

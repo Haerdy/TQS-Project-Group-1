@@ -34,7 +34,7 @@ import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Optional; //
+import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -80,7 +80,8 @@ class RobotServiceLifecycleTest {
                 robotLifecycleLogRepository,
                 parcelRepository,
                 liveUpdatePublisher,
-                fixedClock
+                fixedClock,
+                null
         );
     }
 
@@ -465,10 +466,8 @@ class RobotServiceLifecycleTest {
         when(robotRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
         when(robotLifecycleLogRepository.save(any())).thenAnswer(inv -> inv.getArgument(0));
 
-        // Caso 1: changedBy null
         robotService.updateLifecycle(robotId, fleetId, new RobotLifecycleUpdateDto(RobotLifecycle.ACTIVE));
 
-        // Caso 2: changedBy blank ("   ")
         robotService.updateLifecycle(robotId, fleetId, RobotLifecycleUpdateDto.builder()
                 .lifecycle(RobotLifecycle.OUT_OF_SERVICE)
                 .changedBy("   ")

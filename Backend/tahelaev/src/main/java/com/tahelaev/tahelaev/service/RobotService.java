@@ -26,9 +26,8 @@ import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -41,7 +40,6 @@ import java.util.Locale;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class RobotService {
 
@@ -75,10 +73,27 @@ public class RobotService {
     private final ParcelRepository parcelRepository;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
     private final Clock clock;
+    private final FleetCommandPort fleetCommandPort;
 
-    @Lazy
-    @Autowired(required = false)
-    private FleetCommandPort fleetCommandPort;
+    public RobotService(
+            RobotRepository robotRepository,
+            FleetRepository fleetRepository,
+            AlertService alertService,
+            RobotLifecycleLogRepository robotLifecycleLogRepository,
+            ParcelRepository parcelRepository,
+            FleetLiveUpdatePublisher liveUpdatePublisher,
+            Clock clock,
+            @Lazy @Qualifier("noOpFleetCommandAdapter") FleetCommandPort fleetCommandPort
+    ) {
+        this.robotRepository = robotRepository;
+        this.fleetRepository = fleetRepository;
+        this.alertService = alertService;
+        this.robotLifecycleLogRepository = robotLifecycleLogRepository;
+        this.parcelRepository = parcelRepository;
+        this.liveUpdatePublisher = liveUpdatePublisher;
+        this.clock = clock;
+        this.fleetCommandPort = fleetCommandPort;
+    }
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {

@@ -93,7 +93,8 @@ class RobotServiceTest {
                 robotLifecycleLogRepository,
                 parcelRepository,
                 liveUpdatePublisher,
-                fixedClock
+                fixedClock,
+                null
         );
         fleetAlphaId = UUID.randomUUID();
         fleetBetaId = UUID.randomUUID();
@@ -569,25 +570,21 @@ class RobotServiceTest {
         when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
         when(robotRepository.findByFleetId(fleetAlphaId)).thenReturn(List.of(robot));
 
-        // Same state returns early without saving
         RobotDto same = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.REGISTERED).build());
         assertEquals(RobotLifecycle.REGISTERED, same.getLifecycle());
         verify(robotRepository, never()).save(any());
 
-        // REGISTERED -> ACTIVE transitions OFFLINE -> IDLE
         RobotDto active = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.ACTIVE).build());
         assertEquals(RobotLifecycle.ACTIVE, active.getLifecycle());
         assertEquals(RobotStatus.IDLE, active.getStatus());
 
-        // ACTIVE -> OUT_OF_SERVICE transitions status to OFFLINE
         RobotDto oos = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.OUT_OF_SERVICE).build());
         assertEquals(RobotLifecycle.OUT_OF_SERVICE, oos.getLifecycle());
         assertEquals(RobotStatus.OFFLINE, oos.getStatus());
 
-        // OUT_OF_SERVICE -> RETIRED
         RobotDto retired = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.RETIRED).build());
         assertEquals(RobotLifecycle.RETIRED, retired.getLifecycle());
@@ -675,10 +672,6 @@ class RobotServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> robotService.getRobotById(missingId, fleetAlphaId));
     }
 
-    // -------------------------------------------------------------------------
-    // US11 Live Fleet Controls & Telemetry Tests
-    // -------------------------------------------------------------------------
-
     @Test
     @DisplayName("US11: Paused robot stops moving on telemetry updates and broadcasts pause event")
     void pauseRobot_stopsMovementAndPublishesLiveEvent() {
@@ -738,7 +731,6 @@ class RobotServiceTest {
         verify(parcelRepository).save(parcel);
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-resumed"), eq(resumed));
 
-        // When ETA is null, estimate from distance and speed
         Parcel noEtaParcel = Parcel.builder()
                 .id(101L).trackingCode("O-101").status(ParcelStatus.IN_TRANSIT)
                 .deliveryCost(DeliveryCost.builder().distanceKm(5.0f).build()).build();
