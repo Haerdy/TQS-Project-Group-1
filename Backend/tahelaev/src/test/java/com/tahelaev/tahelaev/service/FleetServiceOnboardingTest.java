@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.dto.FleetCreateRequestDto;
 import com.tahelaev.tahelaev.exception.ConflictException;
@@ -37,6 +38,7 @@ class FleetServiceOnboardingTest {
     }
 
     @Test
+    @Requirement("TG-8")
     void createsEmptyTenantAndHashedSystemAdminCredentials() {
         when(fleets.existsByFleetNameIgnoreCase("Hospital Alfa")).thenReturn(false);
         when(users.findByEmail("admin@alfa.test")).thenReturn(Optional.empty());
@@ -60,6 +62,7 @@ class FleetServiceOnboardingTest {
     }
 
     @Test
+    @Requirement("TG-8")
     void rejectsHospitalNameIgnoringCaseBeforeCreatingAnyRecords() {
         when(fleets.existsByFleetNameIgnoreCase("hospital alfa")).thenReturn(true);
         FleetCreateRequestDto request = FleetCreateRequestDto.builder().fleetName("hospital alfa").pickupAddress("Farmácia Alfa")

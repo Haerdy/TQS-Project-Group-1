@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.auth.AuthenticatedUser;
 import com.tahelaev.tahelaev.domain.*;
 import com.tahelaev.tahelaev.exception.InvalidCredentialsException;
@@ -30,6 +31,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void loginNormalizesEmailStoresEndUserPrincipalAndFleet() {
         UUID userId = UUID.randomUUID();
         UUID fleetId = UUID.randomUUID();
@@ -46,6 +48,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void loginSupportsUnassignedEndUserAndSystemAdmin() {
         EndUser endUser = EndUser.builder().id(UUID.randomUUID()).name("Customer").email("c@x.test").password("p").build();
         SystemAdmin admin = SystemAdmin.builder().id(UUID.randomUUID()).name("Admin").email("a@x.test").password("p").build();
@@ -60,6 +63,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void loginSupportsPlatformManager() {
         PlatformManager user = PlatformManager.builder().id(UUID.randomUUID()).name("Platform").email("p@x.test").password("encoded").build();
         when(users.findByEmail("p@x.test")).thenReturn(Optional.of(user));
@@ -72,6 +76,7 @@ class AuthServiceTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void missingUserAndWrongPasswordHaveSameFailureAndDoNotCreateSessionIdentity() {
         when(users.findByEmail("missing@x.test")).thenReturn(Optional.empty());
         when(users.findByEmail("known@x.test")).thenReturn(Optional.of(

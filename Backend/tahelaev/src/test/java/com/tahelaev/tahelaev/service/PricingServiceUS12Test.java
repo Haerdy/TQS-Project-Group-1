@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import org.mockito.Spy;
 import com.tahelaev.tahelaev.geo.RoutePlanner;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
@@ -68,6 +69,7 @@ class PricingServiceUS12Test {
     }
 
     @Test
+    @Requirement("TG-19")
     void report_countsOnlyDeliveredOrdersInMonth_andUsesDistinctRobots() {
         Standard robot1 = robot("R-01");
         Standard robot2 = robot("R-02");
@@ -92,6 +94,7 @@ class PricingServiceUS12Test {
     }
 
     @Test
+    @Requirement("TG-19")
     void report_usesCurrentRobotFeeWhenLegacyOrderHasNoSnapshot() {
         Standard robot = robot("R-01");
         Parcel delivered = parcel(ParcelStatus.DELIVERED, LocalDateTime.of(2026, 11, 5, 10, 0), robot, 10f, 0f);
@@ -104,6 +107,7 @@ class PricingServiceUS12Test {
     }
 
     @Test
+    @Requirement("TG-19")
     void updateFees_changesRobotAndBothPercentageComponents() {
         when(platformPricePolicyRepository.findByPlatformManagerId(managerId)).thenReturn(Optional.of(policy));
         when(platformPricePolicyRepository.save(policy)).thenReturn(policy);
@@ -119,6 +123,7 @@ class PricingServiceUS12Test {
     }
 
     @Test
+    @Requirement("TG-19")
     void updateFees_requiresManagerAndExistingPolicy() {
         PlatformFeeUpdateDto withoutManager = PlatformFeeUpdateDto.builder().robotMonthlyFee(50f).platformPercentage(5f).build();
         assertThatThrownBy(() -> pricingService.updatePlatformFees(withoutManager))
@@ -132,6 +137,7 @@ class PricingServiceUS12Test {
     }
 
     @Test
+    @Requirement("TG-19")
     void report_andComparisonHandleMissingHospitalAndAllHospitals() {
         when(fleetRepository.findById(fleetId)).thenReturn(Optional.empty());
         assertThatThrownBy(() -> pricingService.generateMonthlyReport(fleetId, 2026, 11))

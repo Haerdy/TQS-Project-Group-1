@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.auth;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.CatalogueFixture;
 import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -129,6 +130,7 @@ class AuthSmokeIntegrationTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void meExposesAddressSoNewOrderCanPrefillDestination() throws Exception {
         MockHttpSession session = loginAs("maria" + suffix + "@test");
 
@@ -140,6 +142,7 @@ class AuthSmokeIntegrationTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void createParcelIgnoresEndUserIdAndFleetIdFromBodyAndUsesSession() throws Exception {
         MockHttpSession session = loginAs("maria" + suffix + "@test");
         CatalogueFixture.put(medicineRepository, "Paracetamol", 3.5, 0.1, false);
@@ -162,6 +165,7 @@ class AuthSmokeIntegrationTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void trackingDoesNotLeakAnotherHospitalsOrder() throws Exception {
         MockHttpSession session = loginAs("ana" + suffix + "@test");
 
@@ -170,6 +174,7 @@ class AuthSmokeIntegrationTest {
     }
 
     @Test
+    @Requirement("TG-8")
     void registrationIsReachableWithoutASession() throws Exception {
         String email = "newbie" + suffix + "@test";
         mockMvc.perform(post("/api/users/end-users")
