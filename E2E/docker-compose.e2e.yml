@@ -23,3 +23,10 @@ services:
     container_name: tahelaev-e2e-geocoder
     volumes:
       - ./E2E/geocoder-stub/default.conf:/etc/nginx/conf.d/default.conf:ro
+  prometheus:
+    # Observability services are not needed during E2E runs and must not bind host ports.
+    profiles: ["observability"]
+    ports: !reset []
+  grafana:
+    profiles: ["observability"]
+    ports: !reset []

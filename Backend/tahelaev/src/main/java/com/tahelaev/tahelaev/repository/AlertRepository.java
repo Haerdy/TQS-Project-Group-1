@@ -20,4 +20,5 @@ public interface AlertRepository extends JpaRepository<Alert, UUID> {
     List<Alert> findByRobotId(UUID robotId);
     Optional<Alert> findFirstByRobotIdAndTypeAndAcknowledgedFalse(UUID robotId, AlertType type);
     boolean existsByParcelIdAndTypeAndAcknowledgedFalse(Long parcelId, AlertType type);
+    long countByAcknowledgedFalse();
 }

@@ -31,4 +31,6 @@ public interface ParcelRepository extends JpaRepository<Parcel, Long> {
 
     @EntityGraph(attributePaths = "items")
     List<Parcel> findByEndUserIdOrderByCreatedAtDesc(UUID endUserId);
+
+    long countByStatus(ParcelStatus status);
 }
