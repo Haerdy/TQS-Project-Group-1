@@ -163,6 +163,36 @@ class TelemetryIngestionServiceTest {
     }
 
     @Test
+    void secondOrderStaysAssignedAndGetsUnlockedWhenRobotIsParkedAtPreviousDeliveryAddress() {
+        // After the first delivery the robot is parked and locked at the patient's address (no hubId)
+        robot.setLocation(new Location(40.6300, -8.6600));
+        parcel.setDeliveryLocation(new Location(40.6450, -8.6500));
+        VehicleTelemetry parkedAtPatient = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 80.0f, true, 40.6300, -8.6600, null, null, 0.0f);
+
+        telemetryIngestionService.onTelemetryReceived(parkedAtPatient);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);
+        verify(parcelService, never()).changeStatus(parcel, ParcelStatus.IN_TRANSIT);
+        verify(fleetCommandPort, timeout(2000)).sendUnlockCommand(fleetId, robotId, 40.6450, -8.6500);
+
+        // The simulator accepts the unlock and starts the trip: only now is the parcel in transit
+        VehicleTelemetry leaving = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 79.0f, false, 40.6310, -8.6590, null, null, 20.0f);
+        telemetryIngestionService.onTelemetryReceived(leaving);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.IN_TRANSIT);
+
+        // Arriving at the new address delivers it
+        VehicleTelemetry arrived = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 77.0f, true, 40.6450, -8.6500, null, null, 0.0f);
+        telemetryIngestionService.onTelemetryReceived(arrived);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.DELIVERED);
+        assertThat(robot.getCurrentParcel()).isNull();
+    }
+
+    @Test
     void ignoresTelemetryForUnknownRobot() {
         UUID unknownRobotId = UUID.randomUUID();
         when(robotRepository.findByIdAndFleetId(unknownRobotId, fleetId)).thenReturn(Optional.empty());

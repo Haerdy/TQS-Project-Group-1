@@ -195,7 +195,11 @@ public class TelemetryIngestionService {
             parcelRepository.save(parcel);
         }
 
-        if (parcel.getStatus() == ParcelStatus.ASSIGNED && telemetry.hubId() == null) {
+        // The parcel only leaves ASSIGNED once the vehicle reports it is unlocked, i.e. it has accepted
+        // the unlock command and started the trip. Being away from a hub is not enough: after a delivery
+        // the vehicle parks, locked, at the patient's address with no hubId, and the next order must
+        // still wait for its own unlock (TG-20).
+        if (parcel.getStatus() == ParcelStatus.ASSIGNED && !telemetry.locked()) {
             if (parcel.getId() != null) {
                 pendingSeedUnlockParcels.remove(parcel.getId());
             }
@@ -221,8 +225,10 @@ public class TelemetryIngestionService {
             return deliveredParcelId;
         }
 
+        // Fallback: a vehicle that is still parked and locked with an ASSIGNED parcel (at a hub or at the
+        // previous delivery address) gets an unlock in case the one scheduled at dispatch was lost.
         if (parcel.getStatus() == ParcelStatus.ASSIGNED
-                && telemetry.hubId() != null
+                && telemetry.locked()
                 && parcel.getId() != null
                 && robot.getFleet() != null
                 && fleetCommandPort != null
