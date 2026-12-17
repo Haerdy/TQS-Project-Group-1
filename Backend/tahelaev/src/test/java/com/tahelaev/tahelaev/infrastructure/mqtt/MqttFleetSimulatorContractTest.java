@@ -25,6 +25,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.time.Instant;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -95,7 +96,7 @@ class MqttFleetSimulatorContractTest {
     }
 
     @Test
-    void buildCommandPayload_matchesSimulatorIso8601UtcContract() {
+    void buildCommandPayload_matchesSimulatorIso8601UtcContractAndIncludesExtraData() {
         String json = adapter.buildCommandPayload(fleet.getId(), robot.getId());
         JsonNode root = objectMapper.readTree(json);
 
@@ -108,6 +109,12 @@ class MqttFleetSimulatorContractTest {
         String expiresAt = root.path("data").path("expiresAt").asString();
         assertThat(expiresAt).endsWith("Z");
         assertThat(Instant.parse(expiresAt)).isAfter(Instant.now());
+
+        String withExtra = adapter.buildCommandPayload(
+                fleet.getId(), robot.getId(), Map.of("destLat", 40.6304, "destLon", -8.6577));
+        JsonNode extraRoot = objectMapper.readTree(withExtra);
+        assertThat(extraRoot.path("data").path("destLat").asDouble()).isEqualTo(40.6304);
+        assertThat(extraRoot.path("data").path("destLon").asDouble()).isEqualTo(-8.6577);
     }
 
     @Test
@@ -131,22 +138,40 @@ class MqttFleetSimulatorContractTest {
     }
 
     @Test
-    void telemetryMessage_handlesMissingPositionZeroBatteryAndDiscardsInvalidPayload() {
+    void telemetryMessage_handlesMissingPositionZeroBatteryNonNumericFieldsAndDiscardsInvalidPayload() {
         String withoutPosition = String.format(
                 "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
                 "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
-                "\"data\":{\"batteryPercent\":0.0,\"lockState\":\"locked\",\"hubId\":\"hub-1\",\"faultCode\":null}}",
+                "\"data\":{\"batteryPercent\":0.0,\"lockState\":\"LOCKED\",\"hubId\":\"hub-1\",\"faultCode\":null}}",
                 UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
 
-        assertThatCode(() -> adapter.handleTelemetryMessage(withoutPosition)).doesNotThrowAnyException();
-        assertThatCode(() -> adapter.handleTelemetryMessage("{invalid-json")).doesNotThrowAnyException();
+        String nonNumericFieldsAndPartialPos = String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"batteryPercent\":\"invalid\",\"lockState\":\"unlocked\"," +
+                "\"position\":{\"lat\":40.6405,\"lon\":null},\"hubId\":null,\"faultCode\":null,\"speedKmh\":\"fast\"}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
+
+        String onlyLonPos = String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"telemetry\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"batteryPercent\":55.0,\"lockState\":\"unlocked\"," +
+                "\"position\":{\"lat\":null,\"lon\":-8.6538},\"hubId\":null,\"faultCode\":null,\"speedKmh\":10.0}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
+
+        assertThatCode(() -> {
+            adapter.handleTelemetryMessage(withoutPosition);
+            adapter.handleTelemetryMessage(nonNumericFieldsAndPartialPos);
+            adapter.handleTelemetryMessage(onlyLonPos);
+            adapter.handleTelemetryMessage("{invalid-json");
+        }).doesNotThrowAnyException();
 
         Standard updatedRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
-        assertThat(updatedRobot.getBattery()).isEqualTo(0.0f);
+        assertThat(updatedRobot.getBattery()).isEqualTo(55.0f);
     }
 
     @Test
-    void faultEventEnvelopesFromSimulator_raiseAlertAndRecoverOnFaultCleared() {
+    void faultEventEnvelopesFromSimulator_raiseAlertRecoverAndHandleNullOrInvalidPayloads() {
         adapter.handleEventMessage(eventJson("FAULT_RAISED", "WARNING", "BRAKE_WEAR"));
 
         Standard faultedRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
@@ -158,15 +183,25 @@ class MqttFleetSimulatorContractTest {
 
         Standard recoveredRobot = (Standard) robotRepository.findById(robot.getId()).orElseThrow();
         assertThat(recoveredRobot.getStatus()).isEqualTo(RobotStatus.IDLE);
-        assertThatCode(() -> adapter.handleEventMessage("{invalid-json")).doesNotThrowAnyException();
+
+        String nullFaultTypeEvent = String.format(
+                "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"event\"," +
+                "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
+                "\"data\":{\"eventType\":null,\"severity\":null,\"faultCode\":null}}",
+                UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
+
+        assertThatCode(() -> {
+            adapter.handleEventMessage(nullFaultTypeEvent);
+            adapter.handleEventMessage("{invalid-json");
+        }).doesNotThrowAnyException();
     }
 
     @Test
-    void responseMessage_handlesCompletedRejectedAndInvalidPayloads() {
-        String completed = String.format(
+    void responseMessage_handlesCompletedCaseInsensitiveRejectedAndInvalidPayloads() {
+        String completedLower = String.format(
                 "{\"schemaVersion\":\"1.0.0\",\"messageId\":\"%s\",\"type\":\"response\"," +
                 "\"timestamp\":\"%s\",\"fleetId\":\"%s\",\"vehicleId\":\"%s\"," +
-                "\"data\":{\"commandId\":\"cmd-1\",\"command\":\"unlock\",\"status\":\"COMPLETED\",\"reason\":null}}",
+                "\"data\":{\"commandId\":\"cmd-1\",\"command\":\"unlock\",\"status\":\"completed\",\"reason\":null}}",
                 UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
 
         String rejected = String.format(
@@ -176,16 +211,18 @@ class MqttFleetSimulatorContractTest {
                 UUID.randomUUID(), Instant.now().toString(), fleet.getId(), robot.getId());
 
         assertThatCode(() -> {
-            adapter.handleResponseMessage(completed);
+            adapter.handleResponseMessage(completedLower);
             adapter.handleResponseMessage(rejected);
             adapter.handleResponseMessage("{invalid-json");
         }).doesNotThrowAnyException();
     }
 
     @Test
-    void commandMethods_handleNullClientNullIdsAndInvokePublishWhenClientPresent() {
+    void commandMethods_handleNullClientPartialCoordsNullIdsAndInvokePublishWhenClientPresent() {
         assertThatCode(() -> {
             adapter.sendUnlockCommand(fleet.getId(), robot.getId());
+            adapter.sendUnlockCommand(fleet.getId(), robot.getId(), 40.6304, null);
+            adapter.sendUnlockCommand(fleet.getId(), robot.getId(), null, -8.6577);
             adapter.sendUnlockCommand(null, robot.getId(), 40.6304, -8.6577);
             adapter.sendUnlockCommand(fleet.getId(), null, 40.6304, -8.6577);
             adapter.sendLockCommand(fleet.getId(), robot.getId());
