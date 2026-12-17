@@ -3,9 +3,15 @@
 Browser tests of the web UI for the core use cases (practice T4), written as Gherkin scenarios and run with
 Cucumber and [Playwright for Java](https://playwright.dev/java/). They live apart from the backend build, so they
 do not run as part of the backend build, which uses an isolated PostgreSQL service. The CI workflow runs them on
-pushes to `dev`, after deploying the dev stack and running its performance checks, against the dev frontend at
-`http://deti-tqs-18:8081` (which proxies `/api` to the dev backend). Pull requests and pushes to other branches
-do not run this dev-environment job.
+pushes to `dev`, after deploying the dev stack and running its performance checks. E2E itself uses a separate,
+run-specific Compose stack on the self-hosted runner, with its own database volume and `geocoder-stub/`; it does
+not write test data to the shared dev database or send automated geocoding traffic to public Nominatim. The
+workflow tears down the stack and volume even when a test step fails. Pull requests and pushes to other branches
+do not run the dev performance or E2E jobs.
+
+The self-hosted runner must have Chromium's Linux system libraries installed once by its administrator. CI only
+downloads the Chromium browser (`install chromium`); it deliberately does not run Playwright's `--with-deps`,
+which would invoke `sudo apt-get` and mutate the shared runner on every push.
 
 ## Run
 
