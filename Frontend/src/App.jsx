@@ -1,11 +1,14 @@
 import { Fragment, useEffect, useState } from 'react';
 import { api } from './api';
-import { ROLE_LABEL, fleetName } from './seed';
+import { ROLE_LABEL } from './seed';
 import NewOrder from './pages/NewOrder';
 import { OrderDetail, OrderList } from './pages/Orders';
 import Fleet from './pages/Fleet';
 import Alerts from './pages/Alerts';
 import { Hospitals, Reports } from './pages/Platform';
+
+// The hospital name comes from the session (/auth/login, /auth/me), so hospitals onboarded through US01 show too.
+const hospitalName = (user) => user.fleetName ?? 'Unknown hospital';
 
 const NAV = {
   END_USER: [
@@ -102,7 +105,7 @@ export default function App() {
   } else if (page === 'orders') {
     content = (
       <OrderList
-        title={`Orders · ${fleetName(user.fleetId)}`}
+        title={`Orders · ${hospitalName(user)}`}
         user={user}
         load={() => api.ordersByFleet(user.fleetId)}
         deps={[user.fleetId]}
@@ -188,7 +191,7 @@ export default function App() {
           </div>
           <div className="grow">
             <div className="me-name">{user.name}</div>
-            <div className="muted small">{user.fleetId ? fleetName(user.fleetId) : ROLE_LABEL[user.role]}</div>
+            <div className="muted small">{user.fleetId ? hospitalName(user) : ROLE_LABEL[user.role]}</div>
           </div>
           <button className="btn btn-ghost btn-sm" onClick={logout}>
             Log out
