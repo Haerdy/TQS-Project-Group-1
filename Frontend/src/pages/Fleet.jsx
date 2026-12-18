@@ -29,7 +29,7 @@ export default function Fleet({ user, readOnly = false }) {
 
   useEffect(() => {
     if (!user?.fleetId) return undefined;
-    return api.watchFleet(user.fleetId, user, (payload, eventName) => {
+    return api.watchFleet(user.fleetId, (payload, eventName) => {
       if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
         setLiveRobots(payload.robots);
         return;

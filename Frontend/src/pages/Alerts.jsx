@@ -21,7 +21,7 @@ export default function Alerts({ user }) {
 
   useEffect(() => {
     if (!user?.fleetId) return undefined;
-    return api.watchFleet(user.fleetId, user, (_payload, eventName) => {
+    return api.watchFleet(user.fleetId, (_payload, eventName) => {
       if (eventName.startsWith('alert-') || eventName === 'dashboard-snapshot') {
         reload();
       }

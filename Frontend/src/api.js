@@ -110,11 +110,8 @@ export const api = {
   medicines: () => request('GET', '/medicines'),
 
   // Live Fleet Stream (US02, US05, US11)
-  watchFleet: (fleetId, user, onEvent) =>
-    watch(`/fleets/${fleetId}/dashboard/stream`, onEvent, {
-      ...(user?.fleetId ? { 'X-Fleet-Id': user.fleetId } : {}),
-      ...(user?.role ? { 'X-User-Role': user.role } : {}),
-    }),
+  // The session cookie identifies the caller; the server checks the hospital (BR10).
+  watchFleet: (fleetId, onEvent) => watch(`/fleets/${fleetId}/dashboard/stream`, onEvent),
 
   // Pricing (US07, US12)
   previewPrice: (body) => request('POST', '/pricing/preview', body),

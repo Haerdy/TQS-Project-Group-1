@@ -130,7 +130,8 @@ export default function App() {
     content = <Reports />;
   }
 
-  if (supportHospital && user.role === 'PLATFORM_ADMIN') {
+  // An order opened from the support view shows its details; Back returns to the support view.
+  if (supportHospital && user.role === 'PLATFORM_ADMIN' && !order) {
     const supportUser = { ...user, fleetId: supportHospital.id };
     content = (
       <div className="stack">

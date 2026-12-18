@@ -14,8 +14,9 @@ The requirements are the user stories US01–US12 and business rules BR1–BR14 
 
 | Path | What it is |
 | :- | :- |
-| `Backend/tahelaev/` | Spring Boot 4.2, Java 21, Maven. Layers: `auth`, `controller`, `service`, `geo`, `repository`, `domain`, `dto`, `event`, `exception`, `config` |
+| `Backend/tahelaev/` | Spring Boot 4.2, Java 21, Maven. Layers: `auth`, `controller`, `service`, `geo`, `repository`, `domain`, `dto`, `event`, `exception`, `config`, `fleet/port` (`FleetCommandPort`), `infrastructure/mqtt` (MQTT adapter) |
 | `Backend/tahelaev/src/test/` | Unit, slice, integration and Cucumber tests; Gherkin in `src/test/resources/features/` |
+| `Simulator/` | Python MQTT fleet simulator (5 Aveiro robots, `scenario.yml`) and its pytest tests; talks to the backend only via the Mosquitto broker |
 | `Frontend/` | React 18 + Vite 5 SPA, served by Nginx (`nginx.conf` proxies `/api/` and SSE to the backend) |
 | `E2E/` | Playwright for Java + Cucumber browser tests; run against a running stack, not in CI |
 | `performance/` | k6 scripts for the SLOs (run after each deploy to `dev`) |
@@ -32,7 +33,10 @@ cd Backend/tahelaev && ./mvnw -B clean verify
 # Backend: a single test class
 cd Backend/tahelaev && ./mvnw -B test -Dtest=ParcelServiceUS08Test
 
-# Whole stack (frontend :80, backend :8080, postgres :5432)
+# Simulator unit tests (CI runs them too)
+cd Simulator && pip install -r requirements.txt pytest && python -m pytest test_simulator.py
+
+# Whole stack (frontend :80, backend :8080, postgres :5432, plus broker and simulator on the internal network)
 docker compose up --build
 
 # Frontend dev server (http://localhost:5173, proxies /api to :8080)
@@ -42,7 +46,7 @@ cd Frontend && npm install && npm run dev
 cd E2E && ./mvnw verify
 ```
 
-Backend tests run on H2 in PostgreSQL mode with geocoding, background dispatch retry and auth turned off
+Backend tests run on H2 in PostgreSQL mode with geocoding, background dispatch retry, MQTT and auth turned off
 (`src/test/resources/application.properties`); they need no network and no database.
 Demo accounts from `docker/init.sql` all use the password `password`.
 

@@ -18,8 +18,23 @@ export function OrderList({ load, deps, title, onOpen, showTrack = false, user =
     if (!hasActive) return undefined;
 
     if (user?.fleetId && user?.role !== 'END_USER') {
-      return api.watchFleet(user.fleetId, user, (_payload, eventName) => {
-        if (eventName === 'dashboard-snapshot' || eventName.startsWith('robot-')) {
+      // Telemetry arrives every few seconds per robot: reload the list only when a robot's status or order
+      // changes (assigned, in transit, delivered, paused, recalled), not on every position update.
+      const seen = new Map();
+      const changed = (robot) => {
+        if (!robot?.id) return false;
+        const signature = `${robot.status}|${robot.currentParcelId ?? ''}|${robot.currentParcelStatus ?? ''}`;
+        const before = seen.get(robot.id);
+        seen.set(robot.id, signature);
+        return before !== undefined && before !== signature;
+      };
+      return api.watchFleet(user.fleetId, (payload, eventName) => {
+        if (eventName === 'dashboard-snapshot') {
+          (payload?.robots || []).forEach(changed);
+        } else if (eventName === 'robot-telemetry') {
+          if (changed(payload)) reload();
+        } else if (eventName.startsWith('robot-')) {
+          changed(payload?.robot || payload);
           reload();
         }
       });
@@ -127,7 +142,7 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
     refresh();
     return api.watchOrder(initial.id, (payload, eventName) => {
       if (eventName === 'robot-telemetry' && payload?.id) {
-        setRobot((prev) => (prev?.status === 'PAUSED' && payload?.status !== 'PAUSED' ? payload : payload));
+        setRobot(payload);
       } else {
         refresh();
       }
@@ -142,13 +157,17 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
       return undefined;
     }
 
+    // Patients cannot read robots (403): they get the robot's position from the order stream above.
+    if (user?.role === 'END_USER') return undefined;
+
     api.getRobot(fleetId, order.robotId).then(setRobot).catch(() => {});
 
-    if (TERMINAL_STATUSES.includes(order.status) || !user?.fleetId || user?.role === 'END_USER') {
+    if (TERMINAL_STATUSES.includes(order.status) || !user?.fleetId) {
       return undefined;
     }
 
-    return api.watchFleet(fleetId, user, (payload, eventName) => {
+    // Status changes of this order already come from the order stream; the fleet stream adds pause/resume/recall.
+    return api.watchFleet(fleetId, (payload, eventName) => {
       if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
         const match = payload.robots.find((r) => r.id === order.robotId);
         if (match) setRobot(match);
@@ -156,7 +175,6 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
         const updated = payload?.robot || (payload?.id === order.robotId ? payload : null);
         if (updated && updated.id === order.robotId) {
           setRobot(updated);
-          api.getOrder(order.id).then(setOrder).catch(() => {});
         }
       }
     });

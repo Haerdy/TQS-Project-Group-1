@@ -95,6 +95,8 @@ flowchart LR
     User["Browser / User"] -->|"HTTP :80"| Frontend["Frontend<br/>React 18 + Vite<br/>(Nginx Reverse Proxy)"]
     Frontend -->|"/api/* & SSE"| Backend["Backend<br/>Spring Boot 4.2 / Java 21<br/>(REST API + Auth + Simulator)"]
     Backend -->|"JPA / Hibernate"| DB[("PostgreSQL 16<br/>tahelaev_db")]
+    Backend <-->|"MQTT 5: commands / telemetry, events, responses"| Broker["Mosquitto broker"]
+    Simulator["Fleet simulator<br/>Python (Simulator/)"] <-->|"MQTT"| Broker
 ```
 
 - **Frontend (`Frontend/`)**: **React 18** and **Vite 5** single-page application served in production by **Nginx** (`Frontend/nginx.conf`), proxying `/api/` requests to `backend:8080` with buffering disabled to support real-time **Server-Sent Events (SSE)**.
@@ -106,7 +108,11 @@ flowchart LR
   - `domain/` & `enums/`: JPA entities with inheritance hierarchies for users (`User` → `PlatformManager`, `SystemAdmin`, `EndUser`) and robots (`Robot` → `Standard`, `Refrigerated`), alongside `Fleet`, `Parcel`, `ParcelStatusChange`, `Item`, `Alert`, `DispatchOverrideLog`, `RobotLifecycleLog`, and pricing policies.
   - `dto/`, `event/`, `exception/`: Request/response DTOs, domain events, and centralized `GlobalExceptionHandler`.
 - **Database (`docker/init.sql`)**: **PostgreSQL 16** initialized automatically with the relational schema and representative seed data (2 hospitals, 10 robots, 5 end users, 4 active parcels, and a 20-item pharmaceutical catalog).
-- **Fleet Telemetry Simulator**: Currently exposed via `SimulationService` and `SimulationController` (supporting seeded deterministic runs, battery drain, internal temperature readings, and malfunction injection), designed to evolve into a standalone replaceable adapter without impacting business logic (Section 4.4 of the guidelines).
+- **Fleet Telemetry Simulator (`Simulator/`)**: a standalone Python service that plays the robots of the scenario in [`Simulator/scenario.yml`](Simulator/scenario.yml): the **5 seeded robots of Hospital Central de Aveiro** (the Coimbra robots are not simulated). It talks to the backend only through the **Mosquitto** broker, using the JSON Schemas in `Backend/tahelaev/src/main/resources/contracts/schemas/`:
+  - it publishes `telemetry` (battery, lock state, position, hub, fault) every `emissionIntervalSeconds`, `events` (`FAULT_RAISED`, `FAULT_CLEARED`) and command `responses`;
+  - it executes the backend's commands `unlock` (drive to the delivery address), `lock`, `pause`, `resume`, `return` (recall to the nearest hub, BR12), `repair` and `ping`;
+  - battery drains at 5 %/km while driving and charges at a hub; a robot that runs flat raises a `BATTERY_DEPLETED` fault, and after a delivery to a patient it waits `returnToHubDelaySeconds` for a new order and then drives back to the nearest hub to recharge (BR8).
+  - On the backend, `infrastructure/mqtt/MqttFleetAdapter` is the only class that knows MQTT: services depend on the `FleetCommandPort` interface, so another simulator or real robots can replace it. With `MQTT_ENABLED=false` the `NoOpFleetCommandAdapter` is used instead. The in-process `SimulationService` / `SimulationController` (`/api/simulation`) remain for seeded, deterministic test runs.
 
 ### 3.2 Repository Structure
 
@@ -143,6 +149,10 @@ TQS-Project-Group-1/
 │       ├── api.js                              # REST API HTTP client
 │       ├── components/                         # Reusable UI components
 │       └── pages/                              # Screens: Fleet, Orders, NewOrder, Alerts, Platform
+├── Simulator/
+│   ├── simulator.py                            # MQTT fleet simulator (telemetry, events, command handling)
+│   ├── scenario.yml                            # Hubs and the 5 simulated Aveiro robots
+│   └── test_simulator.py                       # pytest unit tests (run in CI)
 ├── docker/
 │   └── init.sql                                # PostgreSQL schema and representative seed data
 ├── docs/
@@ -152,7 +162,7 @@ TQS-Project-Group-1/
 │   ├── User Stories .docx                      # User Stories (US01–US12) with Gherkin acceptance criteria
 │   ├── git_and_jira_integration_policy.md      # Branching, commit, and PR conventions linked to Jira
 │   └── prTemplate.txt                          # Pull Request review checklist
-├── docker-compose.yml                          # Service orchestration (frontend, backend, postgres)
+├── docker-compose.yml                          # Service orchestration (frontend, backend, postgres, broker, simulator)
 └── README.md
 ```
 
@@ -191,7 +201,7 @@ The testing strategy follows the test pyramid and the practices defined in Secti
 ## 5. How to Run Locally
 
 ### 5.1 Full Stack with Docker Compose
-The fastest way to run the entire stack (**Frontend**, **Backend**, and **PostgreSQL** with seed data):
+The fastest way to run the entire stack (**Frontend**, **Backend**, **PostgreSQL** with seed data, the **Mosquitto** broker and the **fleet simulator**):
 
 ```bash
 docker compose up --build
@@ -201,6 +211,8 @@ docker compose up --build
 - **Backend (REST API):** `http://localhost:8080`
 - **Swagger UI (OpenAPI):** `http://localhost/swagger-ui/index.html` (or `http://localhost:8080/swagger-ui/index.html`; raw spec at `/v3/api-docs` and `/v3/api-docs.yaml`)
 - **PostgreSQL:** `localhost:5432` (`tahelaev_db`)
+- **MQTT broker and simulator:** internal to the Compose network (no host port). To watch the traffic:
+  `docker compose exec broker mosquitto_sub -t 'fleet/#' -v`
 
 > **Demo accounts** (seeded by [`docker/init.sql`](docker/init.sql), all using the password `password`):
 > - **Platform Admin:** `plataformmanager@email.com`
@@ -214,10 +226,11 @@ docker compose up --build
    ```bash
    docker compose up -d postgres
    ```
-2. **Start the Backend (Spring Boot):**
+2. **Start the Backend (Spring Boot):** the broker is not published on the host, so either turn MQTT off
+   (robots then only move through `/api/simulation`) or point `MQTT_BROKER_HOST`/`MQTT_BROKER_PORT` at a broker you run.
    ```bash
    cd Backend/tahelaev
-   ./mvnw spring-boot:run
+   MQTT_ENABLED=false ./mvnw spring-boot:run
    ```
 3. **Start the Frontend (React + Vite):**
    ```bash
@@ -232,6 +245,16 @@ docker compose up --build
 ```bash
 cd Backend/tahelaev
 ./mvnw clean verify
+```
+
+Backend tests use H2 and need no broker (`mqtt.enabled=false` in `src/test/resources/application.properties`).
+
+Simulator tests (also run in CI):
+
+```bash
+cd Simulator
+pip install -r requirements.txt pytest
+python -m pytest test_simulator.py
 ```
 
 Generated reports:
