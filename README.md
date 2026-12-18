@@ -164,6 +164,8 @@ TQS-Project-Group-1/
 │           │   ├── enums/                      # Robot, parcel, alert, and size enums
 │           │   ├── event/                      # Internal status-change domain events
 │           │   ├── exception/                  # Domain exceptions and GlobalExceptionHandler
+│           │   ├── fleet/port/                 # FleetCommandPort: what services need from the robots
+│           │   ├── infrastructure/mqtt/        # MQTT adapter to the simulator (and its no-op fallback)
 │           │   ├── geo/                        # Address geocoding (OpenStreetMap Nominatim) and route distance
 │           │   ├── payment/                    # PaymentGateway and the simulated SandboxPaymentGateway
 │           │   ├── observability/              # Custom Micrometer domain gauges and event counters
@@ -259,7 +261,8 @@ docker compose up --build
   `docker compose exec broker mosquitto_sub -t 'fleet/#' -v`
 
 To reach the app from another machine, or to run two stacks side by side, move the published ports with
-`FRONTEND_PORT`, `BACKEND_PORT` and `POSTGRES_PORT` (defaults `80`, `8080`, `5432`).
+`FRONTEND_PORT`, `BACKEND_PORT`, `POSTGRES_PORT`, `PROMETHEUS_PORT` and `GRAFANA_PORT` (defaults `80`, `8080`,
+`5432`, `9090`, `3000`).
 
 > The seed below is loaded by PostgreSQL only when its volume is created. To reset the demo data, run
 > `docker compose down -v` (this deletes all data in the local database) and start the stack again.
@@ -306,8 +309,10 @@ between 78 % and 100 %.
 
 #### Orders
 
-Four orders start in `Assigned`, so they can still be tracked and cancelled (`BR5`). They have no sandbox payment
-attached.
+Four orders start in `Assigned`. They have no sandbox payment attached. With the full stack running, the
+simulator drives Hospital Aveiro's robots, so its orders (1 and 2) set off about 10 seconds after start-up and can
+then no longer be cancelled. To try a cancellation before pickup (`BR5`), use the Coimbra orders (3 and 4), whose
+robots are not simulated.
 
 | Id | Tracking code | Pickup code | Owner | Type | Priority | Total |
 | :-: | :- | :-: | :- | :- | :- | -: |
@@ -409,6 +414,9 @@ variables, e.g. `TAHELAEV_GEOCODING_ENABLED=false`):
 | `tahelaev.geocoding.base-url` | `https://nominatim.openstreetmap.org` | Geocoder endpoint (the E2E stack points it at `geocoder-stub/`) |
 | `tahelaev.geocoding.country-codes` | `pt` | Countries searched |
 | `tahelaev.delivery.max-distance-km` | `25` | Farthest delivery from the hospital's pickup point |
-| `tahelaev.simulation.tick-ms` | `2000` | Fleet simulator tick interval |
+| `mqtt.enabled` (`MQTT_ENABLED`) | `true` | Talk to the robots through the MQTT broker; `false` uses the no-op adapter |
+| `mqtt.broker.host` / `mqtt.broker.port` (`MQTT_BROKER_HOST` / `MQTT_BROKER_PORT`) | `localhost`, `1883` | Mosquitto broker (Compose points it at the `broker` service) |
+| `tahelaev.unlock-delay-seconds` | `10` | Wait between assigning an order and unlocking its robot, leaving time to cancel |
+| `tahelaev.simulation.tick-ms` | `2000` | Tick interval of the in-process `/api/simulation` simulator |
 | `tahelaev.dispatch.retry.enabled` | `true` | Background retry of orders waiting for a robot |
 | `app.auth.enabled` | `true` | Session authentication and tenant/role checks |

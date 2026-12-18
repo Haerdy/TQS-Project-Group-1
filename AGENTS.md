@@ -14,7 +14,7 @@ The requirements are the user stories US01–US12 and business rules BR1–BR14 
 
 | Path | What it is |
 | :- | :- |
-| `Backend/tahelaev/` | Spring Boot 4.2, Java 21, Maven. Layers: `auth`, `controller`, `service`, `geo`, `repository`, `domain`, `dto`, `event`, `exception`, `config`, `fleet/port` (`FleetCommandPort`), `infrastructure/mqtt` (MQTT adapter) |
+| `Backend/tahelaev/` | Spring Boot 4.2, Java 21, Maven. Layers: `auth`, `controller`, `service`, `geo`, `payment`, `observability`, `repository`, `domain`, `enums`, `dto`, `event`, `exception`, `config`, `fleet/port` (`FleetCommandPort`), `infrastructure/mqtt` (MQTT adapter) |
 | `Backend/tahelaev/src/test/` | Unit, slice, integration and Cucumber tests; Gherkin in `src/test/resources/features/` |
 | `Simulator/` | Python MQTT fleet simulator (5 Aveiro robots, `scenario.yml`) and its pytest tests; talks to the backend only via the Mosquitto broker |
 | `Frontend/` | React 18 + Vite 5 SPA, served by Nginx (`nginx.conf` proxies `/api/` and SSE to the backend) |
