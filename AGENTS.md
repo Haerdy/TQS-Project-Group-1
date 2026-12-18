@@ -14,14 +14,14 @@ The requirements are the user stories US01–US12 and business rules BR1–BR14 
 
 | Path | What it is |
 | :- | :- |
-| `Backend/tahelaev/` | Spring Boot 4.2, Java 21, Maven. Layers: `auth`, `controller`, `service`, `geo`, `repository`, `domain`, `dto`, `event`, `exception`, `config` |
+| `Backend/tahelaev/` | Spring Boot 4.2, Java 21, Maven. Layers: `auth`, `controller`, `service`, `geo`, `payment`, `repository`, `domain`, `enums`, `dto`, `event`, `exception`, `config` |
 | `Backend/tahelaev/src/test/` | Unit, slice, integration and Cucumber tests; Gherkin in `src/test/resources/features/` |
 | `Frontend/` | React 18 + Vite 5 SPA, served by Nginx (`nginx.conf` proxies `/api/` and SSE to the backend) |
-| `E2E/` | Playwright for Java + Cucumber browser tests; run against a running stack, not in CI |
-| `performance/` | k6 scripts for the SLOs (run after each deploy to `dev`) |
+| `E2E/` | Playwright for Java + Cucumber browser tests against a running stack (`docker-compose.e2e.yml`, `geocoder-stub/`); CI runs them on pushes to `dev` |
+| `performance/k6-pipeline/` | k6 scripts for SLO1–SLO5; CI runs them after each deploy to `dev` |
 | `docker/init.sql` | PostgreSQL schema and seed data (2 hospitals, robots, end users, medicine catalogue) |
 | `docs/` | Epics, personas, user stories, business rules table, Git & Jira policy, PR template |
-| `.github/workflows/ci.yml` | CI (build, tests, coverage, SonarCloud, Xray) and CD (deploy `main`/`dev`) |
+| `.github/workflows/ci.yml` | CI (build, tests, coverage, SonarCloud, Xray), CD (deploy `main`/`dev`), then k6 and E2E against `dev` |
 
 ## Commands
 
@@ -69,9 +69,13 @@ Demo accounts from `docker/init.sql` all use the password `password`.
 - **BR10 (tenant isolation):** another hospital's or another user's record returns **404**; a wrong role returns
   **403**. Enforce it through `SessionAuthInterceptor` / `TenantAccessGuard`, never by trusting IDs from the client.
 - Robot operational status is set by the system, never by a client request. Prices are frozen when an order is confirmed.
+- Orders are paid through the simulated gateway `payment/SandboxPaymentGateway` (test card `4242424242424242`, no network).
+  Never store more than the card's last four digits and the `sbx_` reference; refund the charge if the order is not saved.
+  A real provider goes behind `payment/PaymentGateway`.
 - Map errors through the existing exceptions and `GlobalExceptionHandler`: `ResourceNotFoundException` → 404,
   `ForbiddenOperationException` → 403, `BusinessRuleViolationException` / `BadRequestException` → 400,
-  `ConflictException` / `InvalidStateException` → 409.
+  `ConflictException` / `InvalidStateException` → 409, `InvalidCredentialsException` → 401,
+  `PaymentDeclinedException` → 402, `GeocodingUnavailableException` → 503.
 
 ### Tests
 - Every behaviour change comes with tests. Test business rules **at their boundaries** (e.g. BR1: 19 % refused, 20 % accepted).

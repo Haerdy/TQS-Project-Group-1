@@ -68,12 +68,18 @@ The product is structured into **7 epics** ([`docs/Epics for TäheLaev.pdf`](doc
 Each order is paid by card when it is confirmed (`POST /api/parcels`, field `payment`). The gateway is simulated
 (`payment/SandboxPaymentGateway`): no network, no real money, deterministic outcomes chosen by test card.
 
+A card has a `number` (13–19 digits; spaces and dashes are ignored), `expiryMonth` (1–12), `expiryYear`
+(four digits) and `cvc` (3 or 4 digits). For the cards below use any CVC (e.g. `123`) and any future expiry
+(e.g. `12/2030`).
+
 | Card number | Result |
 | :- | :- |
-| `4242 4242 4242 4242` (or any other valid number, Luhn check) | Approved; the order is created and its frozen total charged |
+| `4242 4242 4242 4242` | Approved; the order is created and its frozen total charged |
+| Any other number passing the Luhn check (e.g. `5555 5555 5555 4444`, `4111 1111 1111 1111`) | Approved |
 | `4000 0000 0000 0002` | Declined (`402`, "the card was refused"); no order is created |
 | `4000 0000 0000 9995` | Declined (`402`, "insufficient funds"); no order is created |
-| A number failing the Luhn check, a bad CVC or expiry month | `400`, nothing is charged |
+| Any valid number with an expiry month already past (e.g. `01/2020`) | Declined (`402`, "the card has expired") |
+| A number failing the Luhn check (e.g. `4242 4242 4242 4241`), a CVC that is not 3–4 digits, or an expiry month outside 1–12 | `400`, nothing is charged |
 
 A card is valid until the end of its expiry month. Cancelling an order before pickup (`BR5`) refunds it in full.
 If the order is not committed after its card was charged (a failed save, dispatch or commit), the charge is
@@ -148,11 +154,18 @@ TQS-Project-Group-1/
 │           │   ├── enums/                      # Robot, parcel, alert, and size enums
 │           │   ├── event/                      # Internal status-change domain events
 │           │   ├── exception/                  # Domain exceptions and GlobalExceptionHandler
+│           │   ├── geo/                        # Address geocoding (OpenStreetMap Nominatim) and route distance
+│           │   ├── payment/                    # PaymentGateway and the simulated SandboxPaymentGateway
 │           │   ├── repository/                 # Spring Data JPA repositories
 │           │   └── service/                    # Business rules, dispatch, SSE streaming, and simulation
 │           └── test/
 │               ├── java/com/tahelaev/tahelaev/ # Unit, slice, integration, Xray, and Cucumber step tests
-│               └── resources/features/         # Gherkin BDD scenarios (US03–US12)
+│               └── resources/features/         # Gherkin BDD scenarios (US01–US12)
+├── E2E/                                        # Playwright + Cucumber browser tests (own Maven project)
+│   ├── docker-compose.e2e.yml                  # Isolated E2E stack override
+│   └── geocoder-stub/                          # Fixed-answer geocoder used instead of Nominatim in E2E
+├── performance/
+│   └── k6-pipeline/                            # k6 SLO checks (SLO1–SLO5) run after each deploy to dev
 ├── Frontend/
 │   ├── Dockerfile                              # Vite build + Nginx production image
 │   ├── nginx.conf                              # /api/ reverse proxy (SSE-enabled) and SPA fallback
@@ -171,6 +184,7 @@ TQS-Project-Group-1/
 │   ├── git_and_jira_integration_policy.md      # Branching, commit, and PR conventions linked to Jira
 │   └── prTemplate.txt                          # Pull Request review checklist
 ├── docker-compose.yml                          # Service orchestration (frontend, backend, postgres)
+├── AGENTS.md                                   # Rules for AI coding agents working in this repository
 └── README.md
 ```
 
@@ -188,10 +202,10 @@ The testing strategy follows the test pyramid and the practices defined in Secti
 | **Web Layer Slice Tests** | `T2`/`T3` | `@WebMvcTest`, `MockMvc`, `@MockitoBean` | Verify REST contracts, HTTP status codes, payload validation, and `GlobalExceptionHandler` error responses for each controller (`controller/*ControllerTest.java`) without loading the full application context. |
 | **Persistence Slice Tests** | `T3` | `@DataJpaTest`, `TestEntityManager`, H2 (PostgreSQL mode) | Validate JPA entity mappings, relationships, ordering, and tenant/owner filtering in custom repository queries (`repository/*Repository*Test.java`). |
 | **Integration Tests** | `T3` | `@SpringBootTest`, `@AutoConfigureMockMvc`, `@Transactional` (with Testcontainers planned) | Verify full-stack *API → Service → Repository → Database* flows (`DispatchIntegrationTest`, `ParcelTrackingIntegrationTest`, `PricingIntegrationTest`, `PricingUS12IntegrationTest`, `RobotLifecycleIntegrationTest`, `Us11LiveFleetIntegrationTest`), including strict tenant isolation (`BR10`). |
-| **Acceptance Tests (BDD)** | `T1` | Cucumber (`7.27.2`), Gherkin, `cucumber-spring`, JUnit Platform Suite (`CucumberTest`) | Directly automate user story acceptance criteria stored in `src/test/resources/features/` (10 `.feature` files covering `US03`–`US12`), tagged with `@USxx` and `@BRxx`. |
+| **Acceptance Tests (BDD)** | `T1` | Cucumber (`7.27.2`), Gherkin, `cucumber-spring`, JUnit Platform Suite (`CucumberTest`) | Directly automate user story acceptance criteria stored in `src/test/resources/features/` (13 `.feature` files covering `US01`–`US12`, including order payment), tagged with `@USxx` and `@BRxx`. |
 | **Requirements Traceability** | `PM5` | `xray-junit-extensions`, `mikepenz/xray-action` | Links automated tests to Jira stories via `@Requirement("TG-*")` annotations and imports CI JUnit test results automatically into **Xray**. |
-| **End-to-End Tests (Web UI)** | `T4` | Selenium / Playwright *(planned in SQA strategy)* | Validate core end-to-end user flows in the web UI (order creation/cancellation, fleet management, live alerts). Run outside the per-commit build in a dedicated/scheduled workflow. |
-| **Non-Functional Tests (Load / SLOs)** | `T5`, `T10` | k6 *(planned in SQA strategy)* | Verify the Service Level Objectives (SLOs) defined in the Product Specification against critical flows (e.g., order creation/dispatch latency and status update responsiveness) using automated thresholds. |
+| **End-to-End Tests (Web UI)** | `T4` | Playwright for Java, Cucumber ([`E2E/`](E2E/)) | Validate core end-to-end user flows in the web UI (order creation/payment/cancellation, fleet management, live alerts) against an isolated stack with a stubbed geocoder. Run by CI on pushes to `dev`, outside the per-commit build. |
+| **Non-Functional Tests (Load / SLOs)** | `T5`, `T10` | k6 ([`performance/k6-pipeline/`](performance/k6-pipeline/)) | Verify the Service Level Objectives (p95 < 500 ms, > 99 % checks passing) on order detail, price preview, robot list and fleet alerts. Read-only checks run by CI against `dev` after each deploy. |
 | **Static Analysis & Security** | `Q1`–`Q6` | JaCoCo, SonarCloud, Dependabot / dependency scanning, Peer Review | Line coverage tracked via **JaCoCo** (≥ 80% target), static analysis and a **blocking Quality Gate** on **SonarCloud**, mandatory human peer review on PRs, and dependency vulnerability checks. |
 
 ### 4.2 CI/CD Pipeline and Workflow
@@ -201,6 +215,7 @@ The testing strategy follows the test pyramid and the practices defined in Secti
   3. Automatically imports JUnit XML test execution results into **Xray** (project key `TG`).
   4. Uploads Surefire and JaCoCo reports as workflow artifacts.
 - **CD**: Pushes to `main` and `dev` automatically deploy the stack via Docker Compose on a self-hosted runner. A merge to protected `main` creates a push to `main`, which triggers its production deployment after CI succeeds.
+- **Post-deploy checks on `dev`**: after the `dev` stack is deployed, CI runs the k6 SLO checks against it, then starts a separate, throw-away E2E stack (own Compose project, database volume and geocoder stub) and runs the Playwright suite against it. Pull requests and other branches skip these jobs.
 - **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend). PostgreSQL is published only on the VM loopback interface, at `5432` for `main` and `15432` for `dev`. Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
 - **Git & Jira Policy**: All contributions follow [`docs/git_and_jira_integration_policy.md`](docs/git_and_jira_integration_policy.md) (one feature branch per story, commit subjects prefixed with `TG-<num>`, mandatory human review, and checklist in [`docs/prTemplate.txt`](docs/prTemplate.txt)).
 
@@ -220,13 +235,79 @@ docker compose up --build
 - **Swagger UI (OpenAPI):** `http://localhost/swagger-ui/index.html` (or `http://localhost:8080/swagger-ui/index.html`; raw spec at `/v3/api-docs` and `/v3/api-docs.yaml`)
 - **PostgreSQL:** `localhost:5432` (`tahelaev_db`)
 
-> **Demo accounts** (seeded by [`docker/init.sql`](docker/init.sql), all using the password `password`):
-> - **Platform Admin:** `plataformmanager@email.com`
-> - **System Admin (Aveiro):** `sysadmin@email.com`
-> - **System Admin (Coimbra):** `sysadmin2@email.com`
-> - **End Users:** `enduser1@email.com` to `enduser5@email.com`
+To reach the app from another machine, or to run two stacks side by side, move the published ports with
+`FRONTEND_PORT`, `BACKEND_PORT` and `POSTGRES_PORT` (defaults `80`, `8080`, `5432`).
 
-### 5.2 Development Mode
+> The seed below is loaded by PostgreSQL only when its volume is created. To reset the demo data, run
+> `docker compose down -v` (this deletes all data in the local database) and start the stack again.
+
+### 5.2 Seeded Demo Data
+
+Everything below comes from [`docker/init.sql`](docker/init.sql). **Every account signs in with the password `password`.**
+
+#### Accounts
+
+| Role | Email | Name | Hospital | Home address |
+| :- | :- | :- | :- | :- |
+| Platform Admin | `plataformmanager@email.com` | Platform Admin | (all, read-only support) | |
+| System Admin | `sysadmin@email.com` | System Admin Aveiro | Hospital Central de Aveiro | |
+| System Admin | `sysadmin2@email.com` | System Admin Coimbra | Hospital Universitário de Coimbra | |
+| End User | `enduser1@email.com` | Maria Silva | Aveiro | Rua da Boavista 12, Aveiro |
+| End User | `enduser2@email.com` | João Santos | Aveiro | Avenida Doutor Lourenço Peixinho 145, Aveiro |
+| End User | `enduser3@email.com` | Ana Pereira | Coimbra | Rua de São Martinho 88, Coimbra |
+| End User | `enduser4@email.com` | Carlos Ferreira | Coimbra | Praça da República 45, Coimbra |
+| End User | `enduser5@email.com` | Beatriz Costa | Coimbra | Rua do Brasil 230, Coimbra |
+
+Use one account per hospital to check tenant isolation (`BR10`): for example, `sysadmin2@email.com` gets `404`
+for an Aveiro robot or order, and an End User gets `403` on System Admin endpoints.
+
+#### Hospitals and pricing
+
+| Hospital (fleet id) | Pickup point | Standard rate | Refrigerated rate | Hospital fee |
+| :- | :- | :-: | :-: | :-: |
+| Hospital Central de Aveiro (`11111111-1111-1111-1111-111111111111`) | Farmácia Hospitalar Central Aveiro | €1.50/km | €2.00/km | 10 % |
+| Hospital Universitário de Coimbra (`22222222-2222-2222-2222-222222222222`) | Farmácia Geral HUC Coimbra | €1.75/km | €2.25/km | 10 % |
+
+Platform fee policy: €50/month per standard robot used, €70/month per refrigerated robot used, plus 10 % on
+mileage and 10 % on parcel value.
+
+#### Robots
+
+Each hospital has 5 `Active` robots: 3 Standard and 2 Refrigerated (2.0–8.0 °C, target 4.0 °C), all with battery
+between 78 % and 100 %.
+
+| Hospital | Robots | Busy at start |
+| :- | :- | :- |
+| Aveiro | `HCA-STD-01`…`03`, `HCA-REF-01`…`02` | `HCA-STD-01` (parcel 2), `HCA-REF-01` (parcel 1) |
+| Coimbra | `HUC-STD-01`…`03`, `HUC-REF-01`…`02` | `HUC-STD-01` (parcel 3), `HUC-REF-02` (parcel 4) |
+
+#### Orders
+
+Four orders start in `Assigned`, so they can still be tracked and cancelled (`BR5`). They have no sandbox payment
+attached.
+
+| Id | Tracking code | Pickup code | Owner | Type | Priority | Total |
+| :-: | :- | :-: | :- | :- | :- | -: |
+| 1 | `TRK-AVEIRO-REF01` | `4120` | `enduser1@email.com` | Refrigerated (insulin) | Urgent | €98.50 |
+| 2 | `TRK-AVEIRO-STD01` | `8954` | `enduser2@email.com` | Standard | Normal | €20.22 |
+| 3 | `TRK-COIMBRA-STD01` | `7231` | `enduser3@email.com` | Standard | Normal | €16.26 |
+| 4 | `TRK-COIMBRA-REF01` | `6619` | `enduser4@email.com` | Refrigerated (vaccine, eye drops) | Urgent | €58.22 |
+
+#### Medicine catalogue
+
+20 items. Five are temperature-sensitive and need a refrigerated robot (`BR4`): Insulina Glargina, Insulina Asparte,
+Vacina Antigripal, Colírio Ciclosporina and Ampola de Probiótico Líquido. The rest (analgesics, antibiotics,
+dressings, saline, masks, …) travel in a standard robot.
+
+#### Delivery addresses
+
+Destinations are geocoded with OpenStreetMap Nominatim (Portugal only) and must be within **25 km** (straight
+line) of the hospital's pickup point, so use a real address near Aveiro or Coimbra (the seeded home addresses above
+work). The distance is charged in steps of 100 m. An unknown or too-distant address is rejected with `400`.
+The backend needs internet access for this; if Nominatim cannot be reached, the price preview and placing an order
+return `503`. With `tahelaev.geocoding.enabled=false` nothing is looked up and the request must carry `distanceKm`.
+
+### 5.3 Development Mode
 
 1. **Start PostgreSQL:**
    ```bash
@@ -245,13 +326,57 @@ docker compose up --build
    ```
    The UI runs at `http://localhost:5173` (automatically proxying `/api` to `http://localhost:8080`).
 
-### 5.3 Running Tests and Coverage Reports
+### 5.4 Running Tests and Coverage Reports
 
 ```bash
 cd Backend/tahelaev
-./mvnw clean verify
+./mvnw -B clean verify                          # all tests + JaCoCo 80 % line-coverage check (same as CI)
+./mvnw -B test -Dtest=ParcelServiceUS08Test     # a single test class
 ```
+
+Backend tests need no database or network: they run on H2 (PostgreSQL mode) with authentication, geocoding and
+the background dispatch retry turned off (`src/test/resources/application.properties`).
 
 Generated reports:
 - **Test reports (Surefire):** `Backend/tahelaev/target/surefire-reports/`
 - **Coverage report (JaCoCo HTML):** `Backend/tahelaev/target/site/jacoco/index.html`
+
+### 5.5 End-to-End Tests (Playwright)
+
+The E2E suite needs its own stack on a fresh database (stop the development stack first, they share ports):
+
+```bash
+docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml up --build -d
+cd E2E && ./mvnw verify                                   # add -De2e.headless=false -De2e.slowMo=500 to watch
+docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml down -v
+```
+
+Reports: `E2E/target/cucumber-e2e.html` and `E2E/target/cucumber-e2e.xml`. Options and conventions are in
+[`E2E/README.md`](E2E/README.md).
+
+### 5.6 Performance / SLO Checks (k6)
+
+With [k6](https://k6.io/) installed, from the repository root:
+
+```bash
+k6 run performance/k6-pipeline/slo1-order-detail.js
+```
+
+Override `BASE_URL`, `FLEET_ID`, `PARCEL_ID`, `EMAIL` and `PASSWORD` with environment variables to target another
+deployment. Details in [`performance/k6-pipeline/README.md`](performance/k6-pipeline/README.md).
+
+### 5.7 Configuration
+
+Backend properties (`Backend/tahelaev/src/main/resources/application.properties`, overridable as environment
+variables, e.g. `TAHELAEV_GEOCODING_ENABLED=false`):
+
+| Property | Default | Meaning |
+| :- | :- | :- |
+| `spring.datasource.url` / `username` / `password` | `localhost:5432/tahelaev_db`, `tahelaev_user`, `tahelaev_pass` | PostgreSQL connection (Compose points it at the `postgres` service) |
+| `tahelaev.geocoding.enabled` | `true` | Geocode delivery addresses with Nominatim (`BR7` route distance) |
+| `tahelaev.geocoding.base-url` | `https://nominatim.openstreetmap.org` | Geocoder endpoint (the E2E stack points it at `geocoder-stub/`) |
+| `tahelaev.geocoding.country-codes` | `pt` | Countries searched |
+| `tahelaev.delivery.max-distance-km` | `25` | Farthest delivery from the hospital's pickup point |
+| `tahelaev.simulation.tick-ms` | `2000` | Fleet simulator tick interval |
+| `tahelaev.dispatch.retry.enabled` | `true` | Background retry of orders waiting for a robot |
+| `app.auth.enabled` | `true` | Session authentication and tenant/role checks |
