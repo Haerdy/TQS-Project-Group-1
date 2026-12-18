@@ -30,7 +30,7 @@ All team members act as **Developers** (implementing and testing user stories), 
 | **Jira Backlog** | [Jira](https://tqs-group1.atlassian.net) |
 | **Deployed Application** | [http://deti-tqs-18](http://deti-tqs-18) |
 | **API Documentation** | Swagger UI: [main](http://deti-tqs-18/swagger-ui/index.html) *(once merged to `main`)* · [dev](http://deti-tqs-18:8081/swagger-ui/index.html) · Local: `http://localhost:8080/swagger-ui/index.html` (`/v3/api-docs`, `/v3/api-docs.yaml`) |
-| **Observability Dashboard** | *(Add Grafana / Prometheus / Actuator link)* |
+| **Observability Dashboard** | Grafana: [main](http://deti-tqs-18/grafana/) *(once merged to `main`)* · [dev](http://deti-tqs-18:8081/grafana/) · Local: `http://localhost/grafana/` (or `http://localhost:3000/grafana/`) · Health: `/actuator/health` · Prometheus metrics: `http://localhost:8080/actuator/prometheus` |
 | **Project Documentation** | [`docs/`](docs/) folder |
 
 ---
@@ -117,8 +117,11 @@ The system follows a **containerized three-tier client-server architecture**, or
 ```mermaid
 flowchart LR
     User["Browser / User"] -->|"HTTP :80"| Frontend["Frontend<br/>React 18 + Vite<br/>(Nginx Reverse Proxy)"]
-    Frontend -->|"/api/* & SSE"| Backend["Backend<br/>Spring Boot 4.2 / Java 21<br/>(REST API + Auth + Simulator)"]
+    Frontend -->|"/api/* & SSE"| Backend["Backend<br/>Spring Boot 4.2 / Java 21<br/>(REST API + Auth + Actuator)"]
+    Frontend -->|"/grafana/*"| Grafana["Grafana<br/>Provisioned Dashboard"]
     Backend -->|"JPA / Hibernate"| DB[("PostgreSQL 16<br/>tahelaev_db")]
+    Prometheus["Prometheus<br/>Metrics Scraper"] -->|"/actuator/prometheus"| Backend
+    Grafana -->|"PromQL"| Prometheus
 ```
 
 - **Frontend (`Frontend/`)**: **React 18** and **Vite 5** single-page application served in production by **Nginx** (`Frontend/nginx.conf`), proxying `/api/` requests to `backend:8080` with buffering disabled to support real-time **Server-Sent Events (SSE)**.
@@ -130,6 +133,7 @@ flowchart LR
   - `domain/` & `enums/`: JPA entities with inheritance hierarchies for users (`User` → `PlatformManager`, `SystemAdmin`, `EndUser`) and robots (`Robot` → `Standard`, `Refrigerated`), alongside `Fleet`, `Parcel`, `ParcelStatusChange`, `Item`, `Alert`, `DispatchOverrideLog`, `RobotLifecycleLog`, and pricing policies.
   - `dto/`, `event/`, `exception/`: Request/response DTOs, domain events, and centralized `GlobalExceptionHandler`.
 - **Database (`docker/init.sql`)**: **PostgreSQL 16** initialized automatically with the relational schema and representative seed data (2 hospitals, 10 robots, 5 end users, 4 active parcels, and a 20-item pharmaceutical catalog).
+- **Observability (`observability/`)**: **Spring Boot Actuator** + **Micrometer Prometheus** exposing `/actuator/health` and `/actuator/prometheus` (HTTP latency histograms, JVM, HikariCP, and custom TäheLaev fleet/order/alert metrics), scraped by **Prometheus** and visualized in a provisioned **Grafana** dashboard (`TäheLaev Observability Overview`).
 - **Fleet Telemetry Simulator**: Currently exposed via `SimulationService` and `SimulationController` (supporting seeded deterministic runs, battery drain, internal temperature readings, and malfunction injection), designed to evolve into a standalone replaceable adapter without impacting business logic (Section 4.4 of the guidelines).
 
 ### 3.2 Repository Structure
@@ -156,6 +160,7 @@ TQS-Project-Group-1/
 │           │   ├── exception/                  # Domain exceptions and GlobalExceptionHandler
 │           │   ├── geo/                        # Address geocoding (OpenStreetMap Nominatim) and route distance
 │           │   ├── payment/                    # PaymentGateway and the simulated SandboxPaymentGateway
+│           │   ├── observability/              # Custom Micrometer domain gauges and event counters
 │           │   ├── repository/                 # Spring Data JPA repositories
 │           │   └── service/                    # Business rules, dispatch, SSE streaming, and simulation
 │           └── test/
@@ -176,6 +181,9 @@ TQS-Project-Group-1/
 │       └── pages/                              # Screens: Fleet, Orders, NewOrder, Alerts, Platform
 ├── docker/
 │   └── init.sql                                # PostgreSQL schema and representative seed data
+├── observability/
+│   ├── prometheus/prometheus.yml               # Prometheus scrape config for backend Actuator metrics
+│   └── grafana/                                # Provisioned Prometheus datasource & TäheLaev overview dashboard
 ├── docs/
 │   ├── Epics for TäheLaev.pdf                  # 7 epics and in-scope/out-of-scope definitions
 │   ├── Personas.pdf                            # User personas and goals
@@ -216,7 +224,7 @@ The testing strategy follows the test pyramid and the practices defined in Secti
   4. Uploads Surefire and JaCoCo reports as workflow artifacts.
 - **CD**: Pushes to `main` and `dev` automatically deploy the stack via Docker Compose on a self-hosted runner. A merge to protected `main` creates a push to `main`, which triggers its production deployment after CI succeeds.
 - **Post-deploy checks on `dev`**: after the `dev` stack is deployed, CI runs the k6 SLO checks against it, then starts a separate, throw-away E2E stack (own Compose project, database volume and geocoder stub) and runs the Playwright suite against it. Pull requests and other branches skip these jobs.
-- **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend). PostgreSQL is published only on the VM loopback interface, at `5432` for `main` and `15432` for `dev`. Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
+- **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend, `3000` Grafana). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend, `13000` Grafana). PostgreSQL (`5432` for `main`, `15432` for `dev`) and Prometheus (`9090` for `main`, `19090` for `dev`) are published only on the VM loopback interface. Grafana is also reverse-proxied through Nginx at `/grafana/` (`http://deti-tqs-18/grafana/` for `main`, `http://deti-tqs-18:8081/grafana/` for `dev`). Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend and Grafana over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
 - **Git & Jira Policy**: All contributions follow [`docs/git_and_jira_integration_policy.md`](docs/git_and_jira_integration_policy.md) (one feature branch per story, commit subjects prefixed with `TG-<num>`, mandatory human review, and checklist in [`docs/prTemplate.txt`](docs/prTemplate.txt)).
 
 ---
@@ -224,7 +232,7 @@ The testing strategy follows the test pyramid and the practices defined in Secti
 ## 5. How to Run Locally
 
 ### 5.1 Full Stack with Docker Compose
-The fastest way to run the entire stack (**Frontend**, **Backend**, and **PostgreSQL** with seed data):
+The fastest way to run the entire stack (**Frontend**, **Backend**, **PostgreSQL**, **Prometheus**, and **Grafana** with seed data and a pre-provisioned observability dashboard):
 
 ```bash
 docker compose up --build
@@ -233,6 +241,9 @@ docker compose up --build
 - **Frontend (Web UI):** `http://localhost`
 - **Backend (REST API):** `http://localhost:8080`
 - **Swagger UI (OpenAPI):** `http://localhost/swagger-ui/index.html` (or `http://localhost:8080/swagger-ui/index.html`; raw spec at `/v3/api-docs` and `/v3/api-docs.yaml`)
+- **Grafana (Observability Dashboard):** `http://localhost/grafana/` (or `http://localhost:3000/grafana/`, opens directly on the *TäheLaev Observability Overview* dashboard in anonymous viewer mode)
+- **Actuator Health & Metrics:** `http://localhost/actuator/health` · `http://localhost:8080/actuator/prometheus`
+- **Prometheus (local loopback):** `http://localhost:9090`
 - **PostgreSQL:** `localhost:5432` (`tahelaev_db`)
 
 To reach the app from another machine, or to run two stacks side by side, move the published ports with
