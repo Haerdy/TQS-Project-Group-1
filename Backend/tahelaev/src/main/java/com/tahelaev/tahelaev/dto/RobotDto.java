@@ -37,6 +37,8 @@ public class RobotDto {
     private boolean returningToBase;
     private LocalDateTime pausedAt;
     private LocalDateTime lastTelemetryAt;
+    private Float routeDistanceTraveledKm;
+    private Float routeTotalDistanceKm;
 
     // Refrigerated attributes
     private Float minTempC;

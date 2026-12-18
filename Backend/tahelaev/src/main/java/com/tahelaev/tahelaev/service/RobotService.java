@@ -15,17 +15,19 @@ import com.tahelaev.tahelaev.dto.RobotLifecycleUpdateDto;
 import com.tahelaev.tahelaev.dto.RobotTelemetryDto;
 import com.tahelaev.tahelaev.dto.RobotUpdateRequestDto;
 import com.tahelaev.tahelaev.enums.AlertType;
+import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -37,7 +39,6 @@ import java.util.Locale;
 import java.util.UUID;
 
 @Service
-@RequiredArgsConstructor
 @Slf4j
 public class RobotService {
 
@@ -70,6 +71,27 @@ public class RobotService {
     private final ParcelRepository parcelRepository;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
     private final Clock clock;
+    private final FleetCommandPort fleetCommandPort;
+
+    public RobotService(
+            RobotRepository robotRepository,
+            FleetRepository fleetRepository,
+            AlertService alertService,
+            RobotLifecycleLogRepository robotLifecycleLogRepository,
+            ParcelRepository parcelRepository,
+            FleetLiveUpdatePublisher liveUpdatePublisher,
+            Clock clock,
+            @Lazy FleetCommandPort fleetCommandPort
+    ) {
+        this.robotRepository = robotRepository;
+        this.fleetRepository = fleetRepository;
+        this.alertService = alertService;
+        this.robotLifecycleLogRepository = robotLifecycleLogRepository;
+        this.parcelRepository = parcelRepository;
+        this.liveUpdatePublisher = liveUpdatePublisher;
+        this.clock = clock;
+        this.fleetCommandPort = fleetCommandPort;
+    }
 
     @Transactional
     public RobotDto registerRobot(RobotCreateRequestDto request) {
@@ -252,6 +274,13 @@ public class RobotService {
             robot.setStatus(RobotStatus.PAUSED);
             robot.setPausedAt(LocalDateTime.now(clock));
             robot = robotRepository.save(robot);
+            if (fleetCommandPort != null && robot.getFleet() != null) {
+                try {
+                    fleetCommandPort.sendPauseCommand(robot.getFleet().getId(), robot.getId());
+                } catch (Exception ex) {
+                    log.debug("Could not send pause command for robot {}: {}", robot.getId(), ex.getMessage());
+                }
+            }
             RobotDto dto = toDto(robot);
             if (robot.getFleet() != null) {
                 liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "robot-paused", dto);
@@ -292,6 +321,13 @@ public class RobotService {
             robot.setPausedAt(null);
             robot.setStatus(RobotStatus.EN_ROUTE);
             robot = robotRepository.save(robot);
+            if (fleetCommandPort != null && robot.getFleet() != null) {
+                try {
+                    fleetCommandPort.sendResumeCommand(robot.getFleet().getId(), robot.getId());
+                } catch (Exception ex) {
+                    log.debug("Could not send resume command for robot {}: {}", robot.getId(), ex.getMessage());
+                }
+            }
             RobotDto dto = toDto(robot);
             if (robot.getFleet() != null) {
                 liveUpdatePublisher.publishEvent(robot.getFleet().getId(), "robot-resumed", dto);
@@ -572,12 +608,39 @@ public class RobotService {
         fleetRepository.save(fleet);
     }
 
+    private static boolean hasCoordinates(Location location) {
+        return location != null && location.getLatitude() != null && location.getLongitude() != null;
+    }
+
     public RobotDto toDto(Robot robot) {
         LocationDto locDto = null;
         if (robot.getLocation() != null) {
             locDto = new LocationDto(robot.getLocation().getLatitude(), robot.getLocation().getLongitude());
         }
         Parcel parcel = robot.getCurrentParcel();
+
+        Float totalDistanceKm = null;
+        Float traveledDistanceKm = null;
+        if (parcel != null && parcel.getDeliveryCost() != null && parcel.getDeliveryCost().getDistanceKm() > 0) {
+            totalDistanceKm = parcel.getDeliveryCost().getDistanceKm();
+            if (parcel.getStatus() == ParcelStatus.DELIVERED) {
+                traveledDistanceKm = totalDistanceKm;
+            } else if (parcel.getStatus() == ParcelStatus.ASSIGNED) {
+                traveledDistanceKm = 0.0f;
+            } else if (hasCoordinates(parcel.getDeliveryLocation()) && hasCoordinates(robot.getLocation())) {
+                // Measured back from the destination: the robot may start from the previous patient's address,
+                // not from the hospital, so the distance from the pickup point would skew the progress.
+                double remainingKm = DispatchService.distanceToPickupKm(robot.getLocation(), parcel.getDeliveryLocation());
+                double clampedKm = Math.min(totalDistanceKm.doubleValue(), Math.max(0.0, totalDistanceKm - remainingKm));
+                traveledDistanceKm = Math.round(clampedKm * 1000.0f) / 1000.0f;
+            } else if (parcel.getPickupLocation() != null && robot.getLocation() != null) {
+                double rawKm = DispatchService.distanceToPickupKm(parcel.getPickupLocation(), robot.getLocation());
+                double clampedKm = Math.min(totalDistanceKm.doubleValue(), Math.max(0.0, rawKm));
+                traveledDistanceKm = Math.round(clampedKm * 1000.0f) / 1000.0f;
+            } else {
+                traveledDistanceKm = 0.0f;
+            }
+        }
 
         RobotDto.RobotDtoBuilder builder = RobotDto.builder()
                 .id(robot.getId())
@@ -597,6 +660,8 @@ public class RobotService {
                 .currentParcelTrackingCode(parcel != null ? parcel.getTrackingCode() : null)
                 .currentParcelStatus(parcel != null ? parcel.getStatus() : null)
                 .currentParcelEta(parcel != null ? parcel.getEta() : null)
+                .routeDistanceTraveledKm(traveledDistanceKm)
+                .routeTotalDistanceKm(totalDistanceKm)
                 .returningToBase(Boolean.TRUE.equals(robot.getReturningToBase()))
                 .pausedAt(robot.getPausedAt())
                 .lastTelemetryAt(robot.getLastTelemetryAt());

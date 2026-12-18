@@ -18,8 +18,13 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tahelaev_db
       SPRING_DATASOURCE_USERNAME: tahelaev_user
       SPRING_DATASOURCE_PASSWORD: tahelaev_pass
+      MQTT_BROKER_HOST: broker
+      MQTT_BROKER_PORT: 1883
+      MQTT_ENABLED: "true"
     depends_on:
       postgres:
+        condition: service_healthy
+      broker:
         condition: service_healthy
     ports:
       - "${BACKEND_PORT:-8080}:8080"
@@ -41,6 +46,31 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+
+  broker:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    command: mosquitto -c /mosquitto-no-auth.conf
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 2 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  simulator:
+    build:
+      context: ./Simulator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      SIMULATOR_MQTT_HOST: broker
+      SIMULATOR_MQTT_PORT: 1883
+      SIMULATOR_SCENARIO_FILE: /config/scenario.yml
+    volumes:
+      - ./Simulator/scenario.yml:/config/scenario.yml:ro
 
   prometheus:
     image: prom/prometheus:v3.2.1
