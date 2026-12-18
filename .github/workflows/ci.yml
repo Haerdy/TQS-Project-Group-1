@@ -116,13 +116,16 @@ jobs:
       FRONTEND_PORT: ${{ github.ref_name == 'main' && '80' || '8081' }}
       BACKEND_PORT: ${{ github.ref_name == 'main' && '8080' || '18080' }}
       POSTGRES_PORT: ${{ github.ref_name == 'main' && '5432' || '15432' }}
+      PROMETHEUS_PORT: ${{ github.ref_name == 'main' && '9090' || '19090' }}
+      GRAFANA_PORT: ${{ github.ref_name == 'main' && '3000' || '13000' }}
+      GRAFANA_ROOT_URL: ${{ github.ref_name == 'main' && 'http://deti-tqs-18/grafana/' || 'http://deti-tqs-18:8081/grafana/' }}
 
     steps:
       - name: Check out deployment revision
         uses: actions/checkout@v4
 
       - name: Deploy with Docker Compose
-        run: docker compose -p "$COMPOSE_PROJECT" up --build --detach frontend backend postgres
+        run: docker compose -p "$COMPOSE_PROJECT" up --build --detach frontend backend postgres prometheus grafana
 
   dev-performance:
     name: Dev performance SLOs
