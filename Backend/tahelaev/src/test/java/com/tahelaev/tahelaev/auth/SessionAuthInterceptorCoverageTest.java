@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.auth;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Robot;
@@ -33,6 +34,7 @@ class SessionAuthInterceptorCoverageTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void registrationIsPublicButOtherApiRequestsRequireASession() throws Exception {
         SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
         assertTrue(interceptor.preHandle(request("POST", "/api/users/end-users", null), new MockHttpServletResponse(), new Object()));
@@ -44,6 +46,7 @@ class SessionAuthInterceptorCoverageTest {
     }
 
     @Test
+    @Requirement("TG-6")
     void coversUserSimulationAndParcelRoleBranches() throws Exception {
         SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
         AuthenticatedUser platform = principal("PLATFORM_ADMIN", null);
@@ -66,9 +69,13 @@ class SessionAuthInterceptorCoverageTest {
         check(interceptor, "POST", "/api/parcels/fleet/" + fleetId, system, false, 403);
         check(interceptor, "POST", "/api/parcels", unknownRole, false, 403);
         check(interceptor, "GET", "/api/parcels/1/events", platform, true, 200);
+        check(interceptor, "GET", "/api/medicines", endUser, true, 200);
+        check(interceptor, "GET", "/api/medicines", platform, true, 200);
+        check(interceptor, "POST", "/api/medicines", endUser, false, 403);
     }
 
     @Test
+    @Requirement("TG-9")
     void exercisesRoleMethodMatrixAndRejectsUnknownApiPaths() throws Exception {
         SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
         AuthenticatedUser platform = principal("PLATFORM_ADMIN", null);
@@ -100,6 +107,7 @@ class SessionAuthInterceptorCoverageTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void tenantResolutionCoversFleetPathsRobotAndParcelLookupFailures() throws Exception {
         RobotRepository robots = mock(RobotRepository.class);
         ParcelRepository parcels = mock(ParcelRepository.class);
@@ -132,6 +140,7 @@ class SessionAuthInterceptorCoverageTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void userScopedUrlsAndTenantMismatchAreCheckedBeforeRoleAuthorization() throws Exception {
         SessionAuthInterceptor interceptor = new SessionAuthInterceptor(mock(RobotRepository.class), mock(ParcelRepository.class));
         AuthenticatedUser user = principal("END_USER", fleetId);

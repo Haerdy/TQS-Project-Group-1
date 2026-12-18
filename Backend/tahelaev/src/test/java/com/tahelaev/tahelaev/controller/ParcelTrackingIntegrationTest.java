@@ -151,6 +151,21 @@ class ParcelTrackingIntegrationTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
     }
 
+    @Test
+    @Requirement("TG-15")
+    void openOrderPage_receivesTheCurrentStatusAsSoonAsItSubscribes() throws Exception {
+        Parcel parcel = order(ParcelStatus.ASSIGNED);
+        MvcResult page = mockMvc.perform(get("/api/parcels/{id}/events", parcel.getId())
+                        .header(USER_HEADER, owner.getId())
+                        .accept(MediaType.TEXT_EVENT_STREAM))
+                .andExpect(request().asyncStarted())
+                .andReturn();
+
+        // No status change happens: the first event is the order's current status.
+        String stream = page.getResponse().getContentAsString();
+        assertThat(stream).contains("event:status").contains("\"status\":\"ASSIGNED\"");
+    }
+
     private static String waitFor(MvcResult page, String text, Duration timeout) throws Exception {
         long deadline = System.nanoTime() + timeout.toNanos();
         String content = page.getResponse().getContentAsString();

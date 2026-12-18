@@ -1,12 +1,11 @@
 import { useState } from 'react';
 import { api } from '../api';
-import { FLEETS } from '../seed';
 import { Alert, Card, Empty, euro, useLoad } from '../components/ui';
 
 /** US01: onboard hospitals (tenants) with their first System Admin. */
 export function Hospitals({ user, onSupport }) {
   const { data, error, reload } = useLoad(() => api.fleets(), []);
-  const [form, setForm] = useState({ fleetName: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
+  const [form, setForm] = useState({ fleetName: '', pickupAddress: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
   const [formError, setFormError] = useState(null);
   const [ok, setOk] = useState(null);
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
@@ -16,21 +15,27 @@ export function Hospitals({ user, onSupport }) {
     setFormError(null);
     setOk(null);
     try {
-      const fleet = await api.createFleet({ ...form, platformManagerId: user.id });
+      const coordinate = (v) => (v === '' || v == null ? null : Number(v));
+      const fleet = await api.createFleet({
+        ...form,
+        pickupLatitude: coordinate(form.pickupLatitude),
+        pickupLongitude: coordinate(form.pickupLongitude),
+        platformManagerId: user.id,
+      });
       setOk(`"${fleet.fleetName}" created.`);
-      setForm({ fleetName: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
+      setForm({ fleetName: '', pickupAddress: '', systemAdminName: '', systemAdminEmail: '', systemAdminPassword: '' });
       reload();
     } catch (err) {
       setFormError(err.message);
     }
   };
 
-  const fleets = data || FLEETS;
+  const fleets = data || [];
 
   return (
     <div className="grid-2">
       <Card title="Hospitals">
-        {error && <Alert kind="warn">Showing demo hospitals — {error}</Alert>}
+        {error && <Alert kind="warn">{error}</Alert>}
         {!fleets.length ? (
           <Empty>No hospitals yet.</Empty>
         ) : (
@@ -43,6 +48,7 @@ export function Hospitals({ user, onSupport }) {
                   <div className="muted small">
                     {f.noOfRobots != null ? `${f.noOfActiveRobots}/${f.noOfRobots} robots active` : f.id}
                     {f.systemAdminEmail && ` · ${f.systemAdminEmail}`}
+                    {f.pickupAddress && ` · Pickup: ${f.pickupAddress}`}
                   </div>
                 </div>
                 <span className="badge badge-delivered">Active</span>
@@ -55,6 +61,11 @@ export function Hospitals({ user, onSupport }) {
       <Card title="Onboard a hospital">
         <form className="stack-sm" onSubmit={submit}>
           <label className="field"><span>Hospital name</span><input className="input" value={form.fleetName} onChange={set('fleetName')} required /></label>
+          <label className="field"><span>Pickup point (pharmacy)</span><input className="input" value={form.pickupAddress} onChange={set('pickupAddress')} required /></label>
+          <div className="row">
+            <label className="field"><span>Pickup latitude (optional)</span><input className="input" type="number" step="any" value={form.pickupLatitude ?? ''} onChange={set('pickupLatitude')} /></label>
+            <label className="field"><span>Pickup longitude (optional)</span><input className="input" type="number" step="any" value={form.pickupLongitude ?? ''} onChange={set('pickupLongitude')} /></label>
+          </div>
           <label className="field"><span>System Admin name</span><input className="input" value={form.systemAdminName} onChange={set('systemAdminName')} required /></label>
           <label className="field"><span>System Admin email</span><input className="input" type="email" value={form.systemAdminEmail} onChange={set('systemAdminEmail')} required /></label>
           <label className="field"><span>Initial password</span><input className="input" type="password" value={form.systemAdminPassword} onChange={set('systemAdminPassword')} required /></label>
@@ -70,7 +81,10 @@ export function Hospitals({ user, onSupport }) {
 /** US12: monthly revenue report per hospital. */
 export function Reports() {
   const now = new Date();
-  const [fleetId, setFleetId] = useState(FLEETS[0].id);
+  // Hospitals come from the server so that ones onboarded through US01 can be reported on too.
+  const { data: fleets, error: fleetsError } = useLoad(() => api.fleets(), []);
+  const [selectedFleetId, setFleetId] = useState('');
+  const fleetId = selectedFleetId || fleets?.[0]?.id || '';
   const [month, setMonth] = useState(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`);
   const [report, setReport] = useState(null);
   const [error, setError] = useState(null);
@@ -79,6 +93,7 @@ export function Reports() {
     e.preventDefault();
     setError(null);
     setReport(null);
+    if (!fleetId) return;
     const [y, m] = month.split('-').map(Number);
     try {
       setReport(await api.monthlyReport(fleetId, y, m));
@@ -93,16 +108,17 @@ export function Reports() {
         <form className="row wrap" onSubmit={load}>
           <label className="field">
             <span>Hospital</span>
-            <select className="input" value={fleetId} onChange={(e) => setFleetId(e.target.value)}>
-              {FLEETS.map((f) => <option key={f.id} value={f.id}>{f.fleetName}</option>)}
+            <select className="input" value={fleetId} onChange={(e) => setFleetId(e.target.value)} disabled={!fleets?.length}>
+              {(fleets || []).map((f) => <option key={f.id} value={f.id}>{f.fleetName}</option>)}
             </select>
           </label>
           <label className="field">
             <span>Month</span>
             <input className="input" type="month" value={month} onChange={(e) => setMonth(e.target.value)} />
           </label>
-          <button className="btn btn-primary align-end">Generate</button>
+          <button className="btn btn-primary align-end" disabled={!fleetId}>Generate</button>
         </form>
+        {fleetsError && <Alert kind="warn">{fleetsError}</Alert>}
         <Alert onClose={() => setError(null)}>{error}</Alert>
       </Card>
       {report && (

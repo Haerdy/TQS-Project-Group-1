@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.auth.AuthenticatedUser;
 import com.tahelaev.tahelaev.domain.*;
 import com.tahelaev.tahelaev.exception.InvalidCredentialsException;
@@ -30,21 +31,24 @@ class AuthServiceTest {
     }
 
     @Test
+    @Requirement("TG-9")
     void loginNormalizesEmailStoresEndUserPrincipalAndFleet() {
         UUID userId = UUID.randomUUID();
         UUID fleetId = UUID.randomUUID();
         EndUser user = EndUser.builder().id(userId).name("Customer").email("customer@example.com")
-                .password("encoded").fleet(Fleet.builder().id(fleetId).build()).build();
+                .password("encoded").fleet(Fleet.builder().id(fleetId).fleetName("Hospital Alfa").pickupAddress("Farmácia Alfa").build()).build();
         when(users.findByEmail("customer@example.com")).thenReturn(Optional.of(user));
         when(passwords.matches("secret", "encoded")).thenReturn(true);
 
         AuthenticatedUser result = service.login(" CUSTOMER@example.com ", "secret", session);
 
-        assertEquals(new AuthenticatedUser(userId, "Customer", "customer@example.com", "END_USER", fleetId), result);
+        assertEquals(new AuthenticatedUser(userId, "Customer", "customer@example.com", "END_USER", fleetId,
+                null, "Farmácia Alfa", "Hospital Alfa"), result);
         verify(session).setAttribute(AuthenticatedUser.SESSION_ATTRIBUTE, result);
     }
 
     @Test
+    @Requirement("TG-9")
     void loginSupportsUnassignedEndUserAndSystemAdmin() {
         EndUser endUser = EndUser.builder().id(UUID.randomUUID()).name("Customer").email("c@x.test").password("p").build();
         SystemAdmin admin = SystemAdmin.builder().id(UUID.randomUUID()).name("Admin").email("a@x.test").password("p").build();
@@ -59,6 +63,22 @@ class AuthServiceTest {
     }
 
     @Test
+    @Requirement("TG-9")
+    void loginReturnsHospitalNameOfSystemAdminFleet() {
+        UUID fleetId = UUID.randomUUID();
+        SystemAdmin admin = SystemAdmin.builder().id(UUID.randomUUID()).name("Admin").email("new-admin@x.test").password("p")
+                .fleet(Fleet.builder().id(fleetId).fleetName("Hospital Created Via US01").build()).build();
+        when(users.findByEmail("new-admin@x.test")).thenReturn(Optional.of(admin));
+        when(passwords.matches("pw", "p")).thenReturn(true);
+
+        AuthenticatedUser result = service.login("new-admin@x.test", "pw", session);
+
+        assertEquals(fleetId, result.fleetId());
+        assertEquals("Hospital Created Via US01", result.fleetName());
+    }
+
+    @Test
+    @Requirement("TG-9")
     void loginSupportsPlatformManager() {
         PlatformManager user = PlatformManager.builder().id(UUID.randomUUID()).name("Platform").email("p@x.test").password("encoded").build();
         when(users.findByEmail("p@x.test")).thenReturn(Optional.of(user));
@@ -68,9 +88,11 @@ class AuthServiceTest {
 
         assertEquals("PLATFORM_ADMIN", result.role());
         assertNull(result.fleetId());
+        assertNull(result.fleetName());
     }
 
     @Test
+    @Requirement("TG-9")
     void missingUserAndWrongPasswordHaveSameFailureAndDoNotCreateSessionIdentity() {
         when(users.findByEmail("missing@x.test")).thenReturn(Optional.empty());
         when(users.findByEmail("known@x.test")).thenReturn(Optional.of(

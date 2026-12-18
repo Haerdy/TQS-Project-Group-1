@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.Alert;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
@@ -73,12 +74,17 @@ class AlertParcelRobotServiceUS10Test {
     @InjectMocks
     private AlertService alertService;
 
+    /** Geocoding off: the route distance comes from the request, as in the other tests. */
+    @Spy
+    private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
+
     @InjectMocks
     private ParcelService parcelService;
 
     private final RobotService robotService = new RobotService(
             null, null, null, null, null, null,
-            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC),
+            null);
 
     @Test
     @Requirement("TG-17")

@@ -20,6 +20,7 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.DispatchOverrideLogRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
@@ -79,15 +80,19 @@ class DispatchServiceUS10Test {
     private AlertService alertService;
 
     @Spy
-    private ParcelService parcelService = new ParcelService(null, null, null, null, null, null, event -> { });
+    private ParcelService parcelService = new ParcelService(null, null, null, null, null, null, null, null, event -> { }, null);
 
     @Spy
     private RobotService robotService = new RobotService(
             null, null, null, null, null, null,
-            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC),
+            null);
 
     @Mock
     private FleetLiveUpdatePublisher liveUpdatePublisher;
+
+    @Mock
+    private FleetCommandPort fleetCommandPort;
 
     @InjectMocks
     private DispatchService dispatchService;
@@ -157,7 +162,7 @@ class DispatchServiceUS10Test {
         robot1.setCurrentParcel(order);
 
         when(robotRepository.findById(robot1.getId())).thenReturn(Optional.of(robot1));
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of(robot2));
 
         dispatchService.handleRobotMalfunction(robot1.getId(), "Motor stall");
@@ -190,7 +195,7 @@ class DispatchServiceUS10Test {
         robot1.setCurrentParcel(order);
 
         when(robotRepository.findById(robot1.getId())).thenReturn(Optional.of(robot1));
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of());
 
         dispatchService.handleRobotMalfunction(robot1.getId(), null);
@@ -355,7 +360,6 @@ class DispatchServiceUS10Test {
     @Test
     @Requirement("TG-17")
     void manualReassign_whenBatteryInsufficientForRoundTrip_throwsBusinessRuleViolation() {
-        // 30% battery with 2.1 km one-way (4.2 km round trip * 5%/km = 21% drain -> 9% < 10% reserve)
         Parcel order = buildParcel(100L, "O-100", ParcelStatus.ASSIGNED, false, LocalDateTime.now(), 2.0f, false, 2.1f);
         order.setRobot(robot1);
         robot1.setCurrentParcel(order);
@@ -374,7 +378,6 @@ class DispatchServiceUS10Test {
     @Test
     @Requirement("TG-17")
     void manualReassign_whenBatteryExactForRoundTripBoundary_succeeds() {
-        // 30% battery with 2.0 km one-way (4.0 km round trip * 5%/km = 20% drain -> 10% == reserve)
         Parcel order = buildParcel(100L, "O-100", ParcelStatus.ASSIGNED, false, LocalDateTime.now(), 2.0f, false, 2.0f);
         order.setRobot(robot1);
         robot1.setCurrentParcel(order);
@@ -486,8 +489,7 @@ class DispatchServiceUS10Test {
         when(systemAdminRepository.findById(adminId)).thenReturn(Optional.of(systemAdmin));
         when(parcelRepository.findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(fleetId, ParcelStatus.CREATED))
                 .thenReturn(List.of(order3, order1));
-        // Only robot2 is IDLE, so first dispatched order gets it
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleetId, RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleetId))
                 .thenReturn(List.of(robot2))
                 .thenReturn(List.of());
 

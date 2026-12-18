@@ -23,6 +23,13 @@ application-local.properties
 application-local.yml
 *.pid.lock
 
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
 # IDE: VS Code
 .vscode/
 

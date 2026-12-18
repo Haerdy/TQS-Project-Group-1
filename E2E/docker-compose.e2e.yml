@@ -1,0 +1,27 @@
+# Runs the stack for the end-to-end tests as its own Compose project, next to (not instead of) a development
+# stack: its own containers and its own database volume, so `down -v` removes only the test data.
+#   docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml up --build -d
+#   docker compose -p tahelaev-e2e -f docker-compose.yml -f E2E/docker-compose.e2e.yml down -v
+services:
+  backend:
+    # Geocode with the stub below instead of the public Nominatim service (see geocoder-stub/default.conf).
+    environment:
+      SPRING_APPLICATION_JSON: '{"tahelaev.geocoding.base-url":"http://geocoder"}'
+    depends_on:
+      - geocoder
+  postgres:
+    # The tests reach the database only through the backend, so it is not published on the host: a database
+    # already listening on 5432 there does not stop the test stack.
+    ports: !reset []
+  geocoder:
+    # The same nginx image the frontend is served with.
+    image: nginx:1.27-alpine
+    volumes:
+      - ./E2E/geocoder-stub/default.conf:/etc/nginx/conf.d/default.conf:ro
+  prometheus:
+    # Observability services are not needed during E2E runs and must not bind host ports.
+    profiles: ["observability"]
+    ports: !reset []
+  grafana:
+    profiles: ["observability"]
+    ports: !reset []

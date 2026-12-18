@@ -12,7 +12,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
-  cancel-in-progress: true
+  # Let dev/main deployments finish; superseded PR and feature-branch runs can be cancelled.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/dev' && github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -108,19 +109,174 @@ jobs:
             Backend/tahelaev/target/site/jacoco/
           if-no-files-found: ignore
 
+  simulator-tests:
+    name: Simulator tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: Simulator
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: Simulator/requirements.txt
+
+      - name: Install simulator dependencies
+        run: pip install -r requirements.txt pytest
+
+      - name: Run simulator unit tests
+        run: python -m pytest -q test_simulator.py
+
   deploy:
-    name: Deploy backend
-    needs: build
+    name: Deploy ${{ github.ref_name }} stack
+    needs: [build, simulator-tests]
     if: >-
       github.event_name == 'push' &&
       (github.ref == 'refs/heads/main' ||
        github.ref == 'refs/heads/dev')
     runs-on: self-hosted
     timeout-minutes: 15
+    env:
+      # Keep the existing production Compose project/ports (and its named DB volume)
+      # while giving dev a fully separate stack on alternate host ports.
+      COMPOSE_PROJECT: ${{ github.ref_name == 'main' && 'tahelaev' || 'tahelaev-dev' }}
+      FRONTEND_PORT: ${{ github.ref_name == 'main' && '80' || '8081' }}
+      BACKEND_PORT: ${{ github.ref_name == 'main' && '8080' || '18080' }}
+      POSTGRES_PORT: ${{ github.ref_name == 'main' && '5432' || '15432' }}
+      PROMETHEUS_PORT: ${{ github.ref_name == 'main' && '9090' || '19090' }}
+      GRAFANA_PORT: ${{ github.ref_name == 'main' && '3000' || '13000' }}
+      GRAFANA_ROOT_URL: ${{ github.ref_name == 'main' && 'http://deti-tqs-18/grafana/' || 'http://deti-tqs-18:8081/grafana/' }}
 
     steps:
       - name: Check out deployment revision
         uses: actions/checkout@v4
 
       - name: Deploy with Docker Compose
-        run: docker compose -p tahelaev up --build --detach frontend backend postgres
+        run: docker compose -p "$COMPOSE_PROJECT" up --build --detach frontend backend postgres broker simulator prometheus grafana
+
+  dev-performance:
+    name: Dev performance SLOs
+    needs: deploy
+    if: github.event_name == 'push' && github.ref == 'refs/heads/dev'
+    runs-on: self-hosted
+    timeout-minutes: 10
+    env:
+      BASE_URL: http://deti-tqs-18:18080
+
+    steps:
+      - name: Check out test scripts
+        uses: actions/checkout@v4
+
+      - name: Set up k6
+        uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: '2.4.0'
+
+      - name: Wait for dev backend
+        shell: bash
+        run: |
+          ready=false
+          for attempt in {1..30}; do
+            if curl --silent --show-error --max-time 5 "$BASE_URL/api/auth/login" >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            echo "Dev backend did not become reachable at $BASE_URL"
+            exit 1
+          fi
+
+      - name: Run k6 SLO checks against dev
+        shell: bash
+        run: |
+          status=0
+          for script in \
+            performance/k6-pipeline/slo1-order-detail.js \
+            performance/k6-pipeline/slo3-robot-list.js \
+            performance/k6-pipeline/slo5-fleet-alerts.js; do
+            k6 run "$script" || status=1
+          done
+          exit "$status"
+
+  dev-e2e:
+    name: Dev end-to-end tests
+    # Run after performance checks so both suites do not mutate/exercise dev simultaneously.
+    needs: [deploy, dev-performance]
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.event_name == 'push' &&
+      github.ref == 'refs/heads/dev' &&
+      needs.deploy.result == 'success'
+    runs-on: self-hosted
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT: tahelaev-e2e-${{ github.run_id }}-${{ github.run_attempt }}
+      FRONTEND_PORT: 18081
+      BACKEND_PORT: 18082
+      E2E_BASE_URL: http://localhost:18081
+
+    steps:
+      - name: Check out E2E tests
+        uses: actions/checkout@v4
+
+      - name: Start isolated E2E stack
+        run: docker compose -p "$COMPOSE_PROJECT" -f docker-compose.yml -f E2E/docker-compose.e2e.yml up --build --detach frontend backend postgres geocoder
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: E2E/pom.xml
+
+      - name: Wait for isolated E2E frontend and API
+        shell: bash
+        run: |
+          ready=false
+          for attempt in {1..30}; do
+            status=$(curl --silent --show-error --max-time 5 --output /dev/null \
+              --write-out '%{http_code}' "$E2E_BASE_URL/api/auth/login" || true)
+            if [[ "$status" =~ ^[234] ]]; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            echo "E2E frontend did not become reachable at $E2E_BASE_URL"
+            exit 1
+          fi
+
+      - name: Install Playwright Chromium
+        working-directory: E2E
+        run: |
+          chmod +x mvnw
+          ./mvnw -B exec:java -Dexec.args="install chromium"
+
+      - name: Run E2E scenarios against isolated stack
+        working-directory: E2E
+        run: ./mvnw -B verify
+
+      - name: Upload E2E reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dev-e2e-reports
+          path: |
+            E2E/target/failsafe-reports/
+            E2E/target/cucumber-e2e.html
+            E2E/target/cucumber-e2e.xml
+          if-no-files-found: ignore
+
+      - name: Remove isolated E2E stack
+        if: always()
+        run: docker compose -p "$COMPOSE_PROJECT" -f docker-compose.yml -f E2E/docker-compose.e2e.yml down --volumes --remove-orphans

@@ -1,42 +1,57 @@
 import { useEffect, useMemo, useState } from 'react';
 import { api } from '../api';
-import { CATALOGUE, FLEETS } from '../seed';
 import { Alert, Card, euro } from '../components/ui';
 
 /** US06 (build and confirm an order) + US07 (itemized price preview). */
 export default function NewOrder({ user, onCreated }) {
-  const fleet = FLEETS.find((f) => f.id === user.fleetId);
   const [cart, setCart] = useState({}); // name -> quantity
-  const [pickup, setPickup] = useState(fleet?.pickup ?? '');
+  // The hospital sets where its robots collect orders; the server ignores any pickup sent by the client.
+  const pickup = user.pickupAddress ?? user.fleetName ?? '';
+  // The typed text, and the address actually priced. The server geocodes the destination and measures
+  // the route itself (BR7); Nominatim's policy forbids lookups on every keystroke, so the priced address
+  // only changes when the field loses focus.
+  const [destinationDraft, setDestinationDraft] = useState(user.address ?? '');
   const [destination, setDestination] = useState(user.address ?? '');
-  const [distanceKm, setDistanceKm] = useState(2);
   const [urgent, setUrgent] = useState(false);
   const [search, setSearch] = useState('');
   const [preview, setPreview] = useState(null);
   const [previewError, setPreviewError] = useState(null);
   const [error, setError] = useState(null);
   const [submitting, setSubmitting] = useState(false);
+  // Payment sandbox: no real money moves. Prefilled with the test card the sandbox approves.
+  const [card, setCard] = useState({ number: '4242 4242 4242 4242', expiry: '12/30', cvc: '123' });
+  const setCardField = (field) => (e) => setCard((c) => ({ ...c, [field]: e.target.value }));
+  // Prices, weights and cold-chain needs come from the server's catalogue (US07, BR7).
+  const [catalogue, setCatalogue] = useState([]);
+  const [catalogueError, setCatalogueError] = useState(null);
+
+  useEffect(() => {
+    api.medicines().then(setCatalogue).catch((e) => setCatalogueError(e.message));
+  }, []);
 
   const items = useMemo(
     () =>
       Object.entries(cart)
         .filter(([, q]) => q > 0)
-        .map(([name, quantity]) => ({ ...CATALOGUE.find((c) => c.name === name), quantity })),
-    [cart]
+        .map(([name, quantity]) => ({ ...catalogue.find((c) => c.name === name), quantity }))
+        .filter((i) => i.name),
+    [cart, catalogue]
   );
+  // The server only needs which medicines and how many; it prices them itself.
+  const lines = useMemo(() => items.map(({ name, quantity }) => ({ name, quantity })), [items]);
   const weight = items.reduce((s, i) => s + i.weight * i.quantity, 0);
   const needsCold = items.some((i) => i.isTempSensitive);
 
   // The preview follows the cart (US07): recalculate whenever it changes.
   useEffect(() => {
-    if (!items.length || !(distanceKm > 0)) {
+    if (!items.length || !destination.trim()) {
       setPreview(null);
       setPreviewError(null);
       return;
     }
     const t = setTimeout(() => {
       api
-        .previewPrice({ fleetId: user.fleetId, distanceKm: Number(distanceKm), items })
+        .previewPrice({ fleetId: user.fleetId, deliveryAddress: destination, items: lines })
         .then((p) => {
           setPreview(p);
           setPreviewError(null);
@@ -47,7 +62,7 @@ export default function NewOrder({ user, onCreated }) {
         });
     }, 250);
     return () => clearTimeout(t);
-  }, [items, distanceKm, user.fleetId]);
+  }, [lines, destination, user.fleetId]);
 
   const change = (name, delta) =>
     setCart((c) => ({ ...c, [name]: Math.max(0, (c[name] || 0) + delta) }));
@@ -60,11 +75,10 @@ export default function NewOrder({ user, onCreated }) {
       const order = await api.createOrder({
         endUserId: user.id,
         fleetId: user.fleetId,
-        pickupAddress: pickup,
-        deliveryAddress: destination,
-        distanceKm: Number(distanceKm),
+        deliveryAddress: destinationDraft,
         isUrgent: urgent,
-        items,
+        items: lines,
+        payment: toPayment(card),
       });
       setCart({});
       onCreated(order);
@@ -75,7 +89,7 @@ export default function NewOrder({ user, onCreated }) {
     }
   };
 
-  const shown = CATALOGUE.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
+  const shown = catalogue.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()));
 
   return (
     <div className="grid-2">
@@ -90,6 +104,7 @@ export default function NewOrder({ user, onCreated }) {
           />
         }
       >
+        {catalogueError && <Alert kind="error">{catalogueError}</Alert>}
         <ul className="catalogue">
           {shown.map((m) => (
             <li key={m.name}>
@@ -117,26 +132,23 @@ export default function NewOrder({ user, onCreated }) {
 
       <form onSubmit={submit} className="stack">
         <Card title="Delivery">
-          <label className="field">
+          <div className="field">
             <span>Pickup</span>
-            <input className="input" value={pickup} onChange={(e) => setPickup(e.target.value)} required />
-          </label>
+            <div className="input" aria-readonly="true" data-testid="pickup-point">{pickup}</div>
+            <span className="muted small">Collected at your hospital's pharmacy.</span>
+          </div>
           <label className="field">
             <span>Destination</span>
-            <input className="input" value={destination} onChange={(e) => setDestination(e.target.value)} />
+            <input
+              className="input"
+              value={destinationDraft}
+              onChange={(e) => setDestinationDraft(e.target.value)}
+              onBlur={() => setDestination(destinationDraft.trim())}
+              required
+            />
+            {preview && <span className="muted small">Route from the pharmacy: {preview.distanceKm} km</span>}
           </label>
           <div className="row">
-            <label className="field">
-              <span>Route distance (km)</span>
-              <input
-                className="input"
-                type="number"
-                min="0.1"
-                step="0.1"
-                value={distanceKm}
-                onChange={(e) => setDistanceKm(e.target.value)}
-              />
-            </label>
             <label className="field">
               <span>Priority</span>
               <div className="segmented">
@@ -147,6 +159,52 @@ export default function NewOrder({ user, onCreated }) {
                   Urgent
                 </button>
               </div>
+            </label>
+          </div>
+        </Card>
+
+        <Card title="Payment">
+          <Alert kind="info">
+            Sandbox: no real money is charged. Use 4242 4242 4242 4242 to pay, 4000 0000 0000 0002 for a declined
+            card or 4000 0000 0000 9995 for insufficient funds.
+          </Alert>
+          <label className="field">
+            <span>Card number</span>
+            <input
+              className="input"
+              value={card.number}
+              onChange={setCardField('number')}
+              inputMode="numeric"
+              autoComplete="off"
+              required
+            />
+          </label>
+          <div className="row">
+            <label className="field">
+              <span>Expiry (MM/YY)</span>
+              <input
+                className="input"
+                value={card.expiry}
+                onChange={setCardField('expiry')}
+                pattern="\d{2}/\d{2}"
+                title="Month and year as MM/YY, for example 12/30"
+                placeholder="MM/YY"
+                autoComplete="off"
+                required
+              />
+            </label>
+            <label className="field">
+              <span>CVC</span>
+              <input
+                className="input"
+                value={card.cvc}
+                onChange={setCardField('cvc')}
+                inputMode="numeric"
+                pattern="\d{3,4}"
+                title="The 3 or 4 digits on the back of the card"
+                autoComplete="off"
+                required
+              />
             </label>
           </div>
         </Card>
@@ -205,4 +263,10 @@ export default function NewOrder({ user, onCreated }) {
       </form>
     </div>
   );
+}
+
+/** "MM/YY" from the form to the API's card fields. */
+function toPayment({ number, expiry, cvc }) {
+  const [month, year] = expiry.split('/').map((part) => Number.parseInt(part, 10));
+  return { cardNumber: number, expiryMonth: month, expiryYear: 2000 + year, cvc };
 }

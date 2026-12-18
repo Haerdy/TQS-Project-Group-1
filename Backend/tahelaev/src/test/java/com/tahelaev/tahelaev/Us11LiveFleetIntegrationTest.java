@@ -472,7 +472,7 @@ class Us11LiveFleetIntegrationTest {
     @DisplayName("US11 Scenario 7 @BR12: Hospital-scoped recall requeues ASSIGNED order and fails IN_TRANSIT order")
     void recallRobotAssignedAndInTransitFlows() throws Exception {
         // Put R-03 into CHARGING so no other robot grabs O-101 immediately when verifying queue state
-        r03Refrig.setStatus(RobotStatus.CHARGING);
+        r03Refrig.setStatus(RobotStatus.OFFLINE);
         robotRepository.save(r03Refrig);
 
         // Unconfirmed recall rejected with 400

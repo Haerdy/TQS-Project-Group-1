@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.service;
 
+import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.*;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
@@ -35,6 +36,7 @@ class UserServiceTest {
     }
 
     @Test
+    @Requirement("TG-8")
     void createEndUserNormalizesValuesHashesPasswordAndAssociatesFleet() {
         UUID fleetId = UUID.randomUUID();
         UUID userId = UUID.randomUUID();
@@ -60,6 +62,7 @@ class UserServiceTest {
     }
 
     @Test
+    @Requirement("TG-8")
     void createEndUserRejectsDuplicateEmailAndMissingFleet() {
         UUID fleetId = UUID.randomUUID();
         when(users.findByEmail("person@example.com")).thenReturn(Optional.of(EndUser.builder().build()));

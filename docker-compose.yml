@@ -3,39 +3,41 @@ services:
     build:
       context: ./Frontend
       dockerfile: Dockerfile
-    container_name: tahelaev-frontend
     restart: unless-stopped
     depends_on:
       - backend
     ports:
-      - "80:80"
+      - "${FRONTEND_PORT:-80}:80"
 
   backend:
     build:
       context: ./Backend/tahelaev
       dockerfile: Dockerfile
-    container_name: tahelaev-backend
     restart: unless-stopped
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/tahelaev_db
       SPRING_DATASOURCE_USERNAME: tahelaev_user
       SPRING_DATASOURCE_PASSWORD: tahelaev_pass
+      MQTT_BROKER_HOST: broker
+      MQTT_BROKER_PORT: 1883
+      MQTT_ENABLED: "true"
     depends_on:
       postgres:
         condition: service_healthy
+      broker:
+        condition: service_healthy
     ports:
-      - "8080:8080"
+      - "${BACKEND_PORT:-8080}:8080"
 
   postgres:
     image: postgres:16-alpine
-    container_name: tahelaev-postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: tahelaev_db
       POSTGRES_USER: tahelaev_user
       POSTGRES_PASSWORD: tahelaev_pass
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -45,6 +47,69 @@ services:
       timeout: 5s
       retries: 5
 
+  broker:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    command: mosquitto -c /mosquitto-no-auth.conf
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h localhost -p 1883 -t '$$SYS/broker/uptime' -C 1 -W 2 >/dev/null 2>&1 || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  simulator:
+    build:
+      context: ./Simulator
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      broker:
+        condition: service_healthy
+    environment:
+      SIMULATOR_MQTT_HOST: broker
+      SIMULATOR_MQTT_PORT: 1883
+      SIMULATOR_SCENARIO_FILE: /config/scenario.yml
+    volumes:
+      - ./Simulator/scenario.yml:/config/scenario.yml:ro
+
+  prometheus:
+    image: prom/prometheus:v3.2.1
+    restart: unless-stopped
+    depends_on:
+      - backend
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=7d"
+    ports:
+      - "127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - prometheus_data:/prometheus
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana-oss:11.6.0
+    restart: unless-stopped
+    depends_on:
+      - prometheus
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/tahelaev-overview.json
+      GF_SERVER_ROOT_URL: "${GRAFANA_ROOT_URL:-http://localhost/grafana/}"
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./observability/grafana/dashboards:/var/lib/grafana/dashboards:ro
+
 volumes:
   postgres_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
     driver: local

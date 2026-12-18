@@ -14,6 +14,9 @@ import java.util.UUID;
 public class FleetDto {
     private UUID id;
     private String fleetName;
+    private String pickupAddress;
+    private Double pickupLatitude;
+    private Double pickupLongitude;
     private int noOfRobots;
     private int noOfActiveRobots;
     private UUID systemAdminId;

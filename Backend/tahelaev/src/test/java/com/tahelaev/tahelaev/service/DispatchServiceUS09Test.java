@@ -83,7 +83,7 @@ class DispatchServiceUS09Test {
         Standard farRobot = standard("R-02", 90f, 10f, new Location(40.6675, -8.6538));   // ~3 km north
         Parcel order = parcel("O-100", 2.0f, 0.5f, false, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(farRobot, closeRobot));
 
         boolean dispatched = dispatchService.dispatchOrder(order);
@@ -104,7 +104,7 @@ class DispatchServiceUS09Test {
         Standard higherBattery = standard("R-02", 85f, 10f, pickupLocation);
         Parcel order = parcel("O-100", 1.0f, 0.5f, false, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(lowerBattery, higherBattery));
 
         boolean dispatched = dispatchService.dispatchOrder(order);
@@ -124,7 +124,7 @@ class DispatchServiceUS09Test {
         // 1 km round trip = 0.5 km one-way
         Parcel order = parcel("O-100", 1.0f, 0.5f, false, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(robot));
 
         boolean dispatched = dispatchService.dispatchOrder(order);
@@ -149,7 +149,7 @@ class DispatchServiceUS09Test {
         Standard robot = standard("R-01", 30f, 10f, pickupLocation);
         Parcel order = parcel("O-100", 1.0f, oneWayKm, false, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(robot));
 
         boolean dispatched = dispatchService.dispatchOrder(order);
@@ -164,7 +164,7 @@ class DispatchServiceUS09Test {
         Standard largeEnoughFar = standard("R-02", 90f, 10f, new Location(40.6675, -8.6538));
         Parcel heavyOrder = parcel("O-101", 8.0f, 1.0f, false, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(tooSmallClose, largeEnoughFar));
 
         boolean dispatched = dispatchService.dispatchOrder(heavyOrder);
@@ -180,7 +180,7 @@ class DispatchServiceUS09Test {
         Refrigerated farRefrigerated = refrigerated("R-03", 90f, 10f, new Location(40.6675, -8.6538));
         Parcel coldOrder = parcel("O-102", 2.0f, 1.0f, true, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(closeStandard, farRefrigerated));
 
         boolean dispatched = dispatchService.dispatchOrder(coldOrder);
@@ -194,7 +194,7 @@ class DispatchServiceUS09Test {
     void dispatchOrder_noEligibleRobotLeavesOrderCreatedAndRaisesAlert() {
         Parcel order = parcel("O-104", 2.0f, 1.0f, false, false);
 
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of());
 
         boolean dispatched = dispatchService.dispatchOrder(order);
@@ -228,7 +228,7 @@ class DispatchServiceUS09Test {
         when(parcelRepository.findByFleetIdAndStatusOrderByIsUrgentDescCreatedAtAsc(fleet.getId(), ParcelStatus.CREATED))
                 .thenReturn(List.of(o2UrgentNewer, o1NormalOld, o3NormalNewer));
         // Only 1 robot available on first call, then none for the remaining 2
-        when(robotRepository.findByFleetIdAndLifecycleAndStatus(fleet.getId(), RobotLifecycle.ACTIVE, RobotStatus.IDLE))
+        when(robotRepository.findByFleetId(fleet.getId()))
                 .thenReturn(List.of(singleRobot))
                 .thenReturn(List.of());
 
