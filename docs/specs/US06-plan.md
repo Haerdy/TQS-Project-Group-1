@@ -1,5 +1,7 @@
 # Implementation and Test Plan — US-06 (Jira: TG-13)
 
+Plan written before implementation. The “Current state” section reflects `dev` at that time, not the current state.
+
 ## 1. Overview
 
 - **User Story:** `US06 — Delivery Order Management` (Drive: *User Stories*; repo: `Documentation/User Stories .docx`)

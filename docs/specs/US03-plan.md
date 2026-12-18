@@ -1,5 +1,7 @@
 # Implementation and Test Plan — US-03 (Jira: TG-10)
 
+Plan written before implementation. The “Current state” section reflects `dev` at that time, not the current state.
+
 ## 1. Overview
 
 - **User Story:** `US03 — Fleet management` (repo: `docs/User Stories .docx`)

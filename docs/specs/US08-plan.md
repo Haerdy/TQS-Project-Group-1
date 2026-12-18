@@ -1,5 +1,7 @@
 # Implementation and Test Plan — US-08 (Jira: TG-15)
 
+Plan written before implementation. The “Current state” section reflects `dev` at that time, not the current state.
+
 ## 1. Overview
 
 - **User Story:** `US08 — Track and cancel my order`

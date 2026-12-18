@@ -1,5 +1,7 @@
 # Implementation and Test Plan — US-05 (Jira: TG-12)
 
+Plan written before implementation. The “Current state” section reflects `dev` at that time, not the current state.
+
 ## 1. Overview
 
 - **User Story:** `US05 — See simulated robot telemetry` (repo: `docs/User Stories .docx`)

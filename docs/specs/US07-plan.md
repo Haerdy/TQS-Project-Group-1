@@ -1,5 +1,7 @@
 # Implementation and Test Plan — US-07 (Jira: TG-14)
 
+Plan written before implementation. The “Current state” section reflects `dev` at that time, not the current state.
+
 ## 1. Overview
 
 - **User Story:** `US07 — Preview the itemized cost before confirming`

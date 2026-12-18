@@ -1,5 +1,7 @@
 # Implementation and Test Plan — US-11 (Jira: TG-18)
 
+Plan written before implementation. The “Current state” section reflects `dev` at that time, not the current state.
+
 ## 1. Overview
 
 - **User Story:** `US11 — Watch the fleet live and act on alerts` (repo: `docs/User Stories .docx`)
