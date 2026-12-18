@@ -1,6 +1,7 @@
 package com.tahelaev.tahelaev.auth;
 
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
+import com.tahelaev.tahelaev.PaymentFixture;
 import com.tahelaev.tahelaev.CatalogueFixture;
 import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.Fleet;
@@ -153,9 +154,10 @@ class AuthSmokeIntegrationTest {
                   "endUserId":"%s","fleetId":"%s",
                   "pickupAddress":"Pharmacy","deliveryAddress":"Rua X",
                   "isUrgent":false,"distanceKm":1.5,
-                  "items":[{"name":"Paracetamol","value":3.5,"iva":6.0,"weight":0.1,"isTempSensitive":false}]
+                  "items":[{"name":"Paracetamol","value":3.5,"iva":6.0,"weight":0.1,"isTempSensitive":false}],
+                  "payment":%s
                 }
-                """).formatted(userCoimbraId, coimbra.getId());
+                """).formatted(userCoimbraId, coimbra.getId(), PaymentFixture.APPROVED_JSON);
 
         mockMvc.perform(post("/api/parcels").session(session)
                         .contentType(MediaType.APPLICATION_JSON).content(body))

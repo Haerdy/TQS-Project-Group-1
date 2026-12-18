@@ -328,6 +328,17 @@ export function OrderDetail({ initial, user = null, canCancel, onBack }) {
                 : 'Waiting for a robot'}
             </dd>
           </div>
+          {order.payment && (
+            <div>
+              <dt>Payment</dt>
+              <dd data-testid="payment">
+                {euro(order.payment.amount)} · card •••• {order.payment.cardLast4} ·{' '}
+                {order.payment.status === 'REFUNDED'
+                  ? `refunded ${dateTime(order.payment.refundedAt)}`
+                  : `paid ${dateTime(order.payment.paidAt)}`}
+              </dd>
+            </div>
+          )}
         </dl>
       </Card>
 

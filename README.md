@@ -30,7 +30,7 @@ All team members act as **Developers** (implementing and testing user stories), 
 | **Jira Backlog** | [Jira](https://tqs-group1.atlassian.net) |
 | **Deployed Application** | [http://deti-tqs-18](http://deti-tqs-18) |
 | **API Documentation** | Swagger UI: [main](http://deti-tqs-18/swagger-ui/index.html) *(once merged to `main`)* · [dev](http://deti-tqs-18:8081/swagger-ui/index.html) · Local: `http://localhost:8080/swagger-ui/index.html` (`/v3/api-docs`, `/v3/api-docs.yaml`) |
-| **Observability Dashboard** | *(Add Grafana / Prometheus / Actuator link)* |
+| **Observability Dashboard** | Grafana: [main](http://deti-tqs-18/grafana/) *(once merged to `main`)* · [dev](http://deti-tqs-18:8081/grafana/) · Local: `http://localhost/grafana/` (or `http://localhost:3000/grafana/`) · Health: `/actuator/health` · Prometheus metrics: `http://localhost:8080/actuator/prometheus` |
 | **Project Documentation** | [`docs/`](docs/) folder |
 
 ---
@@ -62,7 +62,25 @@ The product is structured into **7 epics** ([`docs/Epics for TäheLaev.pdf`](doc
 | 6 | **Accounts, Roles & Tenancy** | Hospital onboarding, session-based authentication, role-based authorization, and strict tenant isolation across hospitals. | `US01`, `US02` |
 | 7 | **Charging, Billing & Reports** | Distance-based transport rates, institutional and platform fees, and monthly hospital usage and revenue reports. | `US07`, `US12` |
 
-> **Out of scope for the MVP:** real hardware/IoT integration or OTA firmware updates, real B2B invoicing or live payment processing, native mobile apps, external hospital inventory integration, multi-stop or scheduled orders, and camera feeds or remote teleoperation.
+> **Out of scope for the MVP:** real hardware/IoT integration or OTA firmware updates, real B2B invoicing or live payment processing (orders are paid through a payment sandbox instead, see below), native mobile apps, external hospital inventory integration, multi-stop or scheduled orders, and camera feeds or remote teleoperation.
+
+#### Payment sandbox
+Each order is paid by card when it is confirmed (`POST /api/parcels`, field `payment`). The gateway is simulated
+(`payment/SandboxPaymentGateway`): no network, no real money, deterministic outcomes chosen by test card.
+
+| Card number | Result |
+| :- | :- |
+| `4242 4242 4242 4242` (or any other valid number, Luhn check) | Approved; the order is created and its frozen total charged |
+| `4000 0000 0000 0002` | Declined (`402`, "the card was refused"); no order is created |
+| `4000 0000 0000 9995` | Declined (`402`, "insufficient funds"); no order is created |
+| A number failing the Luhn check, a bad CVC or expiry month | `400`, nothing is charged |
+
+A card is valid until the end of its expiry month. Cancelling an order before pickup (`BR5`) refunds it in full.
+If the order is not committed after its card was charged (a failed save, dispatch or commit), the charge is
+refunded automatically. Refunds are idempotent per payment reference, so retrying a cancellation whose save failed
+never refunds twice.
+Only the card's last four digits and the sandbox reference (`sbx_…`) are stored, never the full number or CVC.
+A real provider would be added by implementing `payment/PaymentGateway`.
 
 ### 1.4 Core Business Rules (`BR1`–`BR14`)
 All critical business rules and boundary values are formally documented in [`docs/TäheLaev — Business Rules table.docx`](docs/T%C3%A4heLaev%20%E2%80%94%20Business%20Rules%20table.docx), including:
@@ -93,10 +111,13 @@ The system follows a **containerized three-tier client-server architecture**, or
 ```mermaid
 flowchart LR
     User["Browser / User"] -->|"HTTP :80"| Frontend["Frontend<br/>React 18 + Vite<br/>(Nginx Reverse Proxy)"]
-    Frontend -->|"/api/* & SSE"| Backend["Backend<br/>Spring Boot 4.2 / Java 21<br/>(REST API + Auth + Simulator)"]
+    Frontend -->|"/api/* & SSE"| Backend["Backend<br/>Spring Boot 4.2 / Java 21<br/>(REST API + Auth + Actuator)"]
+    Frontend -->|"/grafana/*"| Grafana["Grafana<br/>Provisioned Dashboard"]
     Backend -->|"JPA / Hibernate"| DB[("PostgreSQL 16<br/>tahelaev_db")]
     Backend <-->|"MQTT 5: commands / telemetry, events, responses"| Broker["Mosquitto broker"]
     Simulator["Fleet simulator<br/>Python (Simulator/)"] <-->|"MQTT"| Broker
+    Prometheus["Prometheus<br/>Metrics Scraper"] -->|"/actuator/prometheus"| Backend
+    Grafana -->|"PromQL"| Prometheus
 ```
 
 - **Frontend (`Frontend/`)**: **React 18** and **Vite 5** single-page application served in production by **Nginx** (`Frontend/nginx.conf`), proxying `/api/` requests to `backend:8080` with buffering disabled to support real-time **Server-Sent Events (SSE)**.
@@ -108,6 +129,7 @@ flowchart LR
   - `domain/` & `enums/`: JPA entities with inheritance hierarchies for users (`User` → `PlatformManager`, `SystemAdmin`, `EndUser`) and robots (`Robot` → `Standard`, `Refrigerated`), alongside `Fleet`, `Parcel`, `ParcelStatusChange`, `Item`, `Alert`, `DispatchOverrideLog`, `RobotLifecycleLog`, and pricing policies.
   - `dto/`, `event/`, `exception/`: Request/response DTOs, domain events, and centralized `GlobalExceptionHandler`.
 - **Database (`docker/init.sql`)**: **PostgreSQL 16** initialized automatically with the relational schema and representative seed data (2 hospitals, 10 robots, 5 end users, 4 active parcels, and a 20-item pharmaceutical catalog).
+- **Observability (`observability/`)**: **Spring Boot Actuator** + **Micrometer Prometheus** exposing `/actuator/health` and `/actuator/prometheus` (HTTP latency histograms, JVM, HikariCP, and custom TäheLaev fleet/order/alert metrics), scraped by **Prometheus** and visualized in a provisioned **Grafana** dashboard (`TäheLaev Observability Overview`).
 - **Fleet Telemetry Simulator (`Simulator/`)**: a standalone Python service that plays the robots of the scenario in [`Simulator/scenario.yml`](Simulator/scenario.yml): the **5 seeded robots of Hospital Central de Aveiro** (the Coimbra robots are not simulated). It talks to the backend only through the **Mosquitto** broker, using the JSON Schemas in `Backend/tahelaev/src/main/resources/contracts/schemas/`:
   - it publishes `telemetry` (battery, lock state, position, hub, fault) every `emissionIntervalSeconds`, `events` (`FAULT_RAISED`, `FAULT_CLEARED`) and command `responses`;
   - it executes the backend's commands `unlock` (drive to the delivery address), `lock`, `pause`, `resume`, `return` (recall to the nearest hub, BR12), `repair` and `ping`;
@@ -136,6 +158,7 @@ TQS-Project-Group-1/
 │           │   ├── enums/                      # Robot, parcel, alert, and size enums
 │           │   ├── event/                      # Internal status-change domain events
 │           │   ├── exception/                  # Domain exceptions and GlobalExceptionHandler
+│           │   ├── observability/              # Custom Micrometer domain gauges and event counters
 │           │   ├── repository/                 # Spring Data JPA repositories
 │           │   └── service/                    # Business rules, dispatch, SSE streaming, and simulation
 │           └── test/
@@ -155,6 +178,9 @@ TQS-Project-Group-1/
 │   └── test_simulator.py                       # pytest unit tests (run in CI)
 ├── docker/
 │   └── init.sql                                # PostgreSQL schema and representative seed data
+├── observability/
+│   ├── prometheus/prometheus.yml               # Prometheus scrape config for backend Actuator metrics
+│   └── grafana/                                # Provisioned Prometheus datasource & TäheLaev overview dashboard
 ├── docs/
 │   ├── Epics for TäheLaev.pdf                  # 7 epics and in-scope/out-of-scope definitions
 │   ├── Personas.pdf                            # User personas and goals
@@ -193,7 +219,7 @@ The testing strategy follows the test pyramid and the practices defined in Secti
   3. Automatically imports JUnit XML test execution results into **Xray** (project key `TG`).
   4. Uploads Surefire and JaCoCo reports as workflow artifacts.
 - **CD**: Pushes to `main` and `dev` automatically deploy the stack via Docker Compose on a self-hosted runner. A merge to protected `main` creates a push to `main`, which triggers its production deployment after CI succeeds.
-- **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend). PostgreSQL is published only on the VM loopback interface, at `5432` for `main` and `15432` for `dev`. Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
+- **Deployment environments**: `main` uses Compose project `tahelaev` and retains the production ports (`80` frontend, `8080` backend, `3000` Grafana). `dev` uses the isolated `tahelaev-dev` project (`8081` frontend, `18080` backend, `13000` Grafana). PostgreSQL (`5432` for `main`, `15432` for `dev`) and Prometheus (`9090` for `main`, `19090` for `dev`) are published only on the VM loopback interface. Grafana is also reverse-proxied through Nginx at `/grafana/` (`http://deti-tqs-18/grafana/` for `main`, `http://deti-tqs-18:8081/grafana/` for `dev`). Compose project isolation gives each environment its own network and database volume; the frontend reaches its backend and Grafana over that environment's private Compose network. The dev UI is available at `http://<vm-host>:8081` if that port is allowed through the VM/network firewall.
 - **Git & Jira Policy**: All contributions follow [`docs/git_and_jira_integration_policy.md`](docs/git_and_jira_integration_policy.md) (one feature branch per story, commit subjects prefixed with `TG-<num>`, mandatory human review, and checklist in [`docs/prTemplate.txt`](docs/prTemplate.txt)).
 
 ---
@@ -201,7 +227,7 @@ The testing strategy follows the test pyramid and the practices defined in Secti
 ## 5. How to Run Locally
 
 ### 5.1 Full Stack with Docker Compose
-The fastest way to run the entire stack (**Frontend**, **Backend**, **PostgreSQL** with seed data, the **Mosquitto** broker and the **fleet simulator**):
+The fastest way to run the entire stack (**Frontend**, **Backend**, **PostgreSQL** with seed data, the **Mosquitto** broker and the **fleet simulator**, plus **Prometheus** and **Grafana** with a pre-provisioned observability dashboard):
 
 ```bash
 docker compose up --build
@@ -210,6 +236,9 @@ docker compose up --build
 - **Frontend (Web UI):** `http://localhost`
 - **Backend (REST API):** `http://localhost:8080`
 - **Swagger UI (OpenAPI):** `http://localhost/swagger-ui/index.html` (or `http://localhost:8080/swagger-ui/index.html`; raw spec at `/v3/api-docs` and `/v3/api-docs.yaml`)
+- **Grafana (Observability Dashboard):** `http://localhost/grafana/` (or `http://localhost:3000/grafana/`, opens directly on the *TäheLaev Observability Overview* dashboard in anonymous viewer mode)
+- **Actuator Health & Metrics:** `http://localhost/actuator/health` · `http://localhost:8080/actuator/prometheus`
+- **Prometheus (local loopback):** `http://localhost:9090`
 - **PostgreSQL:** `localhost:5432` (`tahelaev_db`)
 - **MQTT broker and simulator:** internal to the Compose network (no host port). To watch the traffic:
   `docker compose exec broker mosquitto_sub -t 'fleet/#' -v`

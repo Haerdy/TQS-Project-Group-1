@@ -88,6 +88,7 @@ class SimulatedDeliveryIntegrationTest {
                 .endUserId(patient.getId()).fleetId(fleet.getId())
                 .deliveryAddress("Rua das Flores 10, Aveiro").distanceKm(0.5f)
                 .items(List.of(ItemCreateDto.builder().name("Paracetamol " + suffix).build()))
+                .payment(PaymentFixture.approved())
                 .build());
 
         assertThat(order.getStatus()).isEqualTo(ParcelStatus.ASSIGNED);

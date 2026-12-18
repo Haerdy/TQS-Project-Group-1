@@ -103,8 +103,8 @@ class GeocodedOrderIntegrationTest {
     void theOrderStoresTheMeasuredRouteAndItsCoordinates() throws Exception {
         String body = mockMvc.perform(post("/api/parcels").contentType(MediaType.APPLICATION_JSON).content("""
                         {"endUserId": "%s", "fleetId": "%s", "deliveryAddress": "%s", "distanceKm": 0.01,
-                         "isUrgent": false, "items": [{"name": "%s"}]}
-                        """.formatted(patient.getId(), fleet.getId(), FLORES, medicine)))
+                         "isUrgent": false, "items": [{"name": "%s"}], "payment": %s}
+                        """.formatted(patient.getId(), fleet.getId(), FLORES, medicine, PaymentFixture.APPROVED_JSON)))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.deliveryCost.distanceKm").value(1.2))
                 .andReturn().getResponse().getContentAsString();

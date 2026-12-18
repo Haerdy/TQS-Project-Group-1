@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.controller;
 
+import com.tahelaev.tahelaev.PaymentFixture;
 import com.tahelaev.tahelaev.auth.AuthenticatedUser;
 import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
@@ -79,9 +80,10 @@ class ParcelControllerTest {
                       "weight": 0.1,
                       "isTempSensitive": false
                     }
-                  ]
+                  ],
+                  "payment": %s
                 }
-                """.formatted(userId, fleetId);
+                """.formatted(userId, fleetId, PaymentFixture.APPROVED_JSON);
 
         mockMvc.perform(post("/api/parcels")
                         .contentType(MediaType.APPLICATION_JSON)

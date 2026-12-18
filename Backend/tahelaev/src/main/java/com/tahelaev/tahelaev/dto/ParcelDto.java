@@ -35,6 +35,7 @@ public class ParcelDto {
     private boolean isUrgent;
     private String failureReason;
     private DeliveryCostDto deliveryCost;
+    private PaymentDto payment;
     private UUID endUserId;
     private UUID robotId;
     private UUID fleetId;

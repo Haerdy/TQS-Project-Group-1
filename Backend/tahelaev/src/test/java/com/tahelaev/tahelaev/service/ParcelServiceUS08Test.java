@@ -1,5 +1,11 @@
 package com.tahelaev.tahelaev.service;
 
+import java.time.LocalDateTime;
+import org.junit.jupiter.params.provider.EnumSource;
+import com.tahelaev.tahelaev.enums.PaymentStatus;
+import com.tahelaev.tahelaev.dto.PaymentDto;
+import com.tahelaev.tahelaev.domain.Payment;
+import com.tahelaev.tahelaev.payment.PaymentGateway;
 import org.mockito.Spy;
 import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
@@ -58,6 +64,8 @@ class ParcelServiceUS08Test {
     private RobotRepository robotRepository;
     @Mock
     private ApplicationEventPublisher eventPublisher;
+    @Mock
+    private PaymentGateway paymentGateway;
 
     /** Geocoding off: the route distance comes from the request, as in the other tests. */
     @Spy
@@ -357,6 +365,49 @@ class ParcelServiceUS08Test {
         assertThatThrownBy(() -> parcelService.updateStatus(7L, new ParcelStatusUpdateDto(to)))
                 .isInstanceOf(InvalidStateException.class);
         assertThat(parcel.getStatus()).isEqualTo(from);
+    }
+
+    @Requirement("TG-525")
+    @ParameterizedTest
+    @EnumSource(value = ParcelStatus.class, names = {"CREATED", "ASSIGNED"})
+    void cancelParcel_refundsThePaymentInFull(ParcelStatus status) {
+        LocalDateTime refundedAt = LocalDateTime.of(2026, 12, 17, 11, 0);
+        parcel.setStatus(status);
+        parcel.setPayment(paid());
+        whenLookingUp(owner);
+        when(paymentGateway.refund("sbx_1")).thenReturn(refundedAt);
+
+        PaymentDto payment = parcelService.cancelParcel(7L, owner.getId()).getPayment();
+
+        assertThat(payment.getStatus()).isEqualTo(PaymentStatus.REFUNDED);
+        assertThat(payment.getRefundedAt()).isEqualTo(refundedAt);
+        assertThat(payment.getAmount()).isEqualTo(12.5f);
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void cancelParcel_afterPickup_keepsThePayment() {
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        parcel.setPayment(paid());
+        whenLookingUp(owner);
+
+        assertThatThrownBy(() -> parcelService.cancelParcel(7L, owner.getId())).isInstanceOf(InvalidStateException.class);
+        assertThat(parcel.getPayment().getStatus()).isEqualTo(PaymentStatus.PAID);
+        verify(paymentGateway, never()).refund(any());
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void cancelParcel_ofAnOrderWithoutPayment_refundsNothing() {
+        whenLookingUp(owner);
+
+        assertThat(parcelService.cancelParcel(7L, owner.getId()).getPayment()).isNull();
+        verify(paymentGateway, never()).refund(any());
+    }
+
+    private static Payment paid() {
+        return Payment.builder().reference("sbx_1").status(PaymentStatus.PAID).cardLast4("4242").amount(12.5f)
+                .paidAt(LocalDateTime.of(2026, 12, 17, 10, 0)).build();
     }
 
     private void whenLookingUp(User caller) {
