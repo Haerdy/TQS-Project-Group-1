@@ -20,6 +20,7 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
@@ -51,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -75,6 +77,9 @@ class RobotServiceTest {
     @Mock
     private FleetLiveUpdatePublisher liveUpdatePublisher;
 
+    @Mock
+    private FleetCommandPort fleetCommandPort;
+
     private Clock fixedClock;
     private RobotService robotService;
 
@@ -94,7 +99,7 @@ class RobotServiceTest {
                 parcelRepository,
                 liveUpdatePublisher,
                 fixedClock,
-                null
+                fleetCommandPort
         );
         fleetAlphaId = UUID.randomUUID();
         fleetBetaId = UUID.randomUUID();
@@ -690,6 +695,7 @@ class RobotServiceTest {
         assertEquals(RobotStatus.PAUSED, paused.getStatus());
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 15), paused.getPausedAt());
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-paused"), eq(paused));
+        verify(fleetCommandPort).sendPauseCommand(fleetAlphaId, robotId);
 
         RobotDto afterTelemetry = robotService.updateTelemetry(robotId, RobotTelemetryDto.builder()
                 .location(new LocationDto(40.9999, -8.9999))
@@ -703,6 +709,23 @@ class RobotServiceTest {
         assertEquals(5.0f, afterTelemetry.getMileageKm());
         assertEquals(75.0f, afterTelemetry.getBattery());
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-telemetry"), eq(afterTelemetry));
+    }
+
+    @Test
+    @DisplayName("US11: Pause and resume still succeed when the fleet command cannot be sent")
+    void pauseAndResume_succeedWhenCommandPortFails() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-01").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new IllegalStateException("broker down")).when(fleetCommandPort).sendPauseCommand(fleetAlphaId, robotId);
+        doThrow(new IllegalStateException("broker down")).when(fleetCommandPort).sendResumeCommand(fleetAlphaId, robotId);
+
+        assertEquals(RobotStatus.PAUSED, robotService.pauseRobot(robotId, fleetAlphaId).getStatus());
+        assertEquals(RobotStatus.EN_ROUTE, robotService.resumeRobot(robotId, fleetAlphaId).getStatus());
     }
 
     @Test
@@ -730,6 +753,7 @@ class RobotServiceTest {
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 37), resumed.getCurrentParcelEta());
         verify(parcelRepository).save(parcel);
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-resumed"), eq(resumed));
+        verify(fleetCommandPort).sendResumeCommand(fleetAlphaId, robotId);
 
         Parcel noEtaParcel = Parcel.builder()
                 .id(101L).trackingCode("O-101").status(ParcelStatus.IN_TRANSIT)

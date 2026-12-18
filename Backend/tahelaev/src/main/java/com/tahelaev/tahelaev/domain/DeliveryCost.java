@@ -53,4 +53,46 @@ public class DeliveryCost {
     @Builder.Default
     @Column(name = "total_amount")
     private Float totalAmount = 0.0f;
+
+    // Columns may be NULL in older rows: the getters read them as 0 so callers never unbox a null.
+
+    public float getDistanceKm() {
+        return distanceKm != null ? distanceKm : 0.0f;
+    }
+
+    public float getAppliedKmRate() {
+        return appliedKmRate != null ? appliedKmRate : 0.0f;
+    }
+
+    public float getParcelItemsTotal() {
+        return parcelItemsTotal != null ? parcelItemsTotal : 0.0f;
+    }
+
+    public float getTransportCost() {
+        return transportCost != null ? transportCost : 0.0f;
+    }
+
+    public float getHospitalPercent() {
+        return hospitalPercent != null ? hospitalPercent : 0.0f;
+    }
+
+    public float getHospitalFeeAmount() {
+        return hospitalFeeAmount != null ? hospitalFeeAmount : 0.0f;
+    }
+
+    public float getPlatformPercent() {
+        return platformPercent != null ? platformPercent : 0.0f;
+    }
+
+    public float getPlatformFeeAmount() {
+        return platformFeeAmount != null ? platformFeeAmount : 0.0f;
+    }
+
+    public float getPlatformRobotMonthlyFee() {
+        return platformRobotMonthlyFee != null ? platformRobotMonthlyFee : 0.0f;
+    }
+
+    public float getTotalAmount() {
+        return totalAmount != null ? totalAmount : 0.0f;
+    }
 }

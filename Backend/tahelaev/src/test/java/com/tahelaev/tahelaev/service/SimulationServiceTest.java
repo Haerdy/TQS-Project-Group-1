@@ -41,7 +41,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionStatus;
 
-import java.lang.reflect.Method;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneId;
@@ -112,7 +111,7 @@ class SimulationServiceTest {
                 Clock.fixed(Instant.parse("2026-11-15T10:41:00Z"), ZoneId.of("UTC")),
                 null);
         simulationService = new SimulationService(
-                robotRepository, parcelRepository, robotService, alertService, dispatchService, parcelService);
+                robotRepository, robotService, alertService, dispatchService, parcelService);
         fleetAlphaId = UUID.randomUUID();
         fleetAlpha = Fleet.builder().id(fleetAlphaId).fleetName("Hospital Alfa").build();
     }
@@ -357,7 +356,7 @@ class SimulationServiceTest {
 
         // Run 1
         SimulationService sim1 = new SimulationService(
-                robotRepository, parcelRepository, robotService, alertService, dispatchService, parcelService);
+                robotRepository, robotService, alertService, dispatchService, parcelService);
         when(robotRepository.findAll()).thenReturn(run1Fleet);
         when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
 
@@ -371,7 +370,7 @@ class SimulationServiceTest {
 
         // Run 2 with identical seed and identical initial fleet
         SimulationService sim2 = new SimulationService(
-                robotRepository, parcelRepository, robotService, alertService, dispatchService, parcelService);
+                robotRepository, robotService, alertService, dispatchService, parcelService);
         when(robotRepository.findAll()).thenReturn(run2Fleet);
 
         sim2.start(SimulationStartRequestDto.builder()
@@ -1083,35 +1082,5 @@ class SimulationServiceTest {
         simulationService.tick();
         assertEquals(ParcelStatus.IN_TRANSIT, parcel.getStatus());
         assertEquals(40.6400, robot.getLocation().getLatitude(), 1e-6);
-    }
-
-    @Test
-    void completeAssignedDelivery_coversLegacyHelperBranches() throws Exception {
-        Method method = SimulationService.class.getDeclaredMethod(
-                "completeAssignedDelivery", Robot.class);
-        method.setAccessible(true);
-
-        // 1. Robot sem parcel
-        Robot noParcel = Standard.builder().id(UUID.randomUUID()).currentParcel(null).build();
-        method.invoke(simulationService, noParcel);
-
-        // 2. Parcel já DELIVERED
-        Parcel delivered = Parcel.builder().id(9L).status(ParcelStatus.DELIVERED).build();
-        Robot withDelivered = Standard.builder().id(UUID.randomUUID()).currentParcel(delivered).build();
-        method.invoke(simulationService, withDelivered);
-        assertNull(withDelivered.getCurrentParcel());
-
-        // 3. Parcel ativo com statusHistory
-        Parcel active = Parcel.builder()
-                .id(10L)
-                .status(ParcelStatus.IN_TRANSIT)
-                .statusHistory(new ArrayList<>())
-                .build();
-        Robot withActive = Standard.builder().id(UUID.randomUUID()).currentParcel(active).build();
-        method.invoke(simulationService, withActive);
-        assertEquals(ParcelStatus.DELIVERED, active.getStatus());
-        assertEquals(1, active.getStatusHistory().size());
-        assertNull(withActive.getCurrentParcel());
-        verify(parcelRepository).save(active);
     }
 }

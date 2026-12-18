@@ -608,6 +608,10 @@ public class RobotService {
         fleetRepository.save(fleet);
     }
 
+    private static boolean hasCoordinates(Location location) {
+        return location != null && location.getLatitude() != null && location.getLongitude() != null;
+    }
+
     public RobotDto toDto(Robot robot) {
         LocationDto locDto = null;
         if (robot.getLocation() != null) {
@@ -617,13 +621,18 @@ public class RobotService {
 
         Float totalDistanceKm = null;
         Float traveledDistanceKm = null;
-        if (parcel != null && parcel.getDeliveryCost() != null && parcel.getDeliveryCost().getDistanceKm() != null
-                && parcel.getDeliveryCost().getDistanceKm() > 0) {
+        if (parcel != null && parcel.getDeliveryCost() != null && parcel.getDeliveryCost().getDistanceKm() > 0) {
             totalDistanceKm = parcel.getDeliveryCost().getDistanceKm();
             if (parcel.getStatus() == ParcelStatus.DELIVERED) {
                 traveledDistanceKm = totalDistanceKm;
             } else if (parcel.getStatus() == ParcelStatus.ASSIGNED) {
                 traveledDistanceKm = 0.0f;
+            } else if (hasCoordinates(parcel.getDeliveryLocation()) && hasCoordinates(robot.getLocation())) {
+                // Measured back from the destination: the robot may start from the previous patient's address,
+                // not from the hospital, so the distance from the pickup point would skew the progress.
+                double remainingKm = DispatchService.distanceToPickupKm(robot.getLocation(), parcel.getDeliveryLocation());
+                double clampedKm = Math.min(totalDistanceKm.doubleValue(), Math.max(0.0, totalDistanceKm - remainingKm));
+                traveledDistanceKm = Math.round(clampedKm * 1000.0f) / 1000.0f;
             } else if (parcel.getPickupLocation() != null && robot.getLocation() != null) {
                 double rawKm = DispatchService.distanceToPickupKm(parcel.getPickupLocation(), robot.getLocation());
                 double clampedKm = Math.min(totalDistanceKm.doubleValue(), Math.max(0.0, rawKm));

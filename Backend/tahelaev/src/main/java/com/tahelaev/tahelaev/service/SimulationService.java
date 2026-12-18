@@ -2,7 +2,6 @@ package com.tahelaev.tahelaev.service;
 
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
-import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.dto.LocationDto;
@@ -20,7 +19,6 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BadRequestException;
 import com.tahelaev.tahelaev.exception.InvalidStateException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
-import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -54,7 +52,6 @@ public class SimulationService {
     private static final double KM_PER_DEGREE_LAT = 111.0;
 
     private final RobotRepository robotRepository;
-    private final ParcelRepository parcelRepository;
     private final RobotService robotService;
     private final AlertService alertService;
     private final DispatchService dispatchService;
@@ -436,24 +433,6 @@ public class SimulationService {
             }
         }
         return null;
-    }
-
-    private void completeAssignedDelivery(Robot robot) {
-        Parcel parcel = robot.getCurrentParcel();
-        if (parcel != null) {
-            if (parcel.getStatus() != ParcelStatus.DELIVERED && parcel.getStatus() != ParcelStatus.CANCELLED) {
-                parcel.setStatus(ParcelStatus.DELIVERED);
-                if (parcel.getStatusHistory() != null) {
-                    parcel.getStatusHistory().add(ParcelStatusChange.builder()
-                            .parcel(parcel)
-                            .status(ParcelStatus.DELIVERED)
-                            .changedAt(LocalDateTime.now())
-                            .build());
-                }
-                parcelRepository.save(parcel);
-            }
-            robot.setCurrentParcel(null);
-        }
     }
 
     private void simulateRefrigeratedTemperature(Refrigerated refrigerated, Random rng) {

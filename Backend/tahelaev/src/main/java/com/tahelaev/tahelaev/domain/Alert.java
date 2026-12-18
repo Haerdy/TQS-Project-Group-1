@@ -41,7 +41,7 @@ public class Alert {
     @Column(name = "message", nullable = false)
     private String message;
 
-    @Column(name = "\"value\"", nullable = false)
+    @Column(name = "value", nullable = false)
     private float value;
 
     @Column(name = "time", nullable = false)
