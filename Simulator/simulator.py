@@ -13,6 +13,7 @@ import yaml
 SCHEMA_VERSION = "1.0.0"
 BATTERY_DRAIN_PERCENT_PER_KM = 5.0
 ARRIVAL_THRESHOLD_KM = 0.05
+BATTERY_DEPLETED_FAULT = "BATTERY_DEPLETED"
 FAULT_CODES = [
     ("BRAKE_WEAR", "WARNING"),
     ("FLAT_TIRE", "WARNING"),
@@ -51,6 +52,8 @@ class VehicleState:
         self.dest_hub: dict | None = None
         self.dest_coords: tuple[float, float] | None = None
         self.auto_trip = False
+        # Seconds spent parked away from a hub (e.g. at a patient's address) since the last trip ended.
+        self.parked_away_seconds = 0.0
 
 
 class FleetSimulator:
@@ -64,6 +67,9 @@ class FleetSimulator:
         self.charge_per_min = float(sim.get("chargePercentPerMinute", 0.5))
         self.trip_prob = float(sim.get("tripProbability", 0.0))
         self.ride_speed_kmh = float(sim.get("rideSpeedKmh", 15.0))
+        # After a delivery to a patient's address the vehicle waits this long for a new order, then drives
+        # back to the nearest hub to recharge (BR8).
+        self.return_to_hub_delay_s = float(sim.get("returnToHubDelaySeconds", 10))
 
         self.hubs = {h["id"]: h for h in scenario.get("hubs", [])}
         self.vehicles: dict[str, VehicleState] = {}
@@ -136,6 +142,22 @@ class FleetSimulator:
         candidates = [h for hid, h in self.hubs.items() if hid != current_hub_id]
         return self.rng.choice(candidates) if candidates else None
 
+    def _nearest_hub(self, v: VehicleState) -> dict | None:
+        if not self.hubs:
+            return None
+        return min(
+            self.hubs.values(),
+            key=lambda h: haversine_km(v.lat, v.lon, float(h["position"]["lat"]), float(h["position"]["lon"])),
+        )
+
+    def _set_route_to_hub(self, v: VehicleState, hub: dict | None):
+        v.dest_hub = hub
+        v.dest_coords = (
+            (float(hub["position"]["lat"]), float(hub["position"]["lon"]))
+            if hub
+            else None
+        )
+
     def _start_trip(
         self,
         v: VehicleState,
@@ -143,22 +165,44 @@ class FleetSimulator:
         dest_lat: float | None = None,
         dest_lon: float | None = None,
     ):
+        # Remember the hub the vehicle is leaving before clearing it, so it is never picked as the destination.
+        current_hub_id = v.hub_id
         v.lock_state = "unlocked"
         v.paused = False
         v.hub_id = None
         v.speed_kmh = self.ride_speed_kmh
         v.auto_trip = auto
+        v.parked_away_seconds = 0.0
         if dest_lat is not None and dest_lon is not None:
             v.dest_coords = (float(dest_lat), float(dest_lon))
             v.dest_hub = None
         else:
-            dest = self._pick_other_hub(v.hub_id)
-            v.dest_hub = dest
-            v.dest_coords = (
-                (float(dest["position"]["lat"]), float(dest["position"]["lon"]))
-                if dest
-                else None
-            )
+            self._set_route_to_hub(v, self._pick_other_hub(current_hub_id))
+
+    def _return_to_nearest_hub(self, v: VehicleState):
+        """Send the vehicle back to the nearest hub (recall, or after a delivery to a patient's address).
+
+        The trip is driven with the compartment locked: the vehicle is empty, and a locked vehicle with an
+        assigned order still gets an unlock (with the new destination) from the platform.
+        """
+        hub = self._nearest_hub(v)
+        if hub is None:
+            return
+        if v.hub_id is not None and v.hub_id == hub["id"]:
+            # Already parked there: nothing to drive.
+            v.dest_hub = None
+            v.dest_coords = None
+            v.paused = False
+            v.speed_kmh = 0.0
+            v.lock_state = "locked"
+            return
+        v.lock_state = "locked"
+        v.paused = False
+        v.hub_id = None
+        v.speed_kmh = self.ride_speed_kmh
+        v.auto_trip = True
+        v.parked_away_seconds = 0.0
+        self._set_route_to_hub(v, hub)
 
     def _has_active_route(self, v: VehicleState) -> bool:
         return v.dest_coords is not None or v.dest_hub is not None
@@ -192,7 +236,11 @@ class FleetSimulator:
             v.battery = max(0.0, v.battery - max(drain_from_distance, drain_from_time))
 
             if v.battery <= 0.0 and dist_km > step_km:
+                # Out of battery before the destination: stop and raise a fault, so the platform handles
+                # the vehicle as a malfunction instead of waiting for it forever.
                 v.speed_kmh = 0.0
+                v.fault_code = BATTERY_DEPLETED_FAULT
+                self.publish_event(v, "FAULT_RAISED", "CRITICAL", fault_code=BATTERY_DEPLETED_FAULT)
                 return
 
             if dist_km <= step_km or dist_km <= ARRIVAL_THRESHOLD_KM:
@@ -203,6 +251,7 @@ class FleetSimulator:
                 v.speed_kmh = 0.0
                 v.lock_state = "locked"
                 v.auto_trip = False
+                v.parked_away_seconds = 0.0
             else:
                 ratio = step_km / dist_km
                 v.lat += (t_lat - v.lat) * ratio
@@ -214,6 +263,14 @@ class FleetSimulator:
             v.battery = min(100.0, v.battery + self.charge_per_min * dt_min)
             if v.fault_code is None and self.trip_prob > 0 and self.rng.random() < self.trip_prob:
                 self._start_trip(v, auto=True)
+            return
+
+        # Parked & locked away from a hub (after a delivery to a patient's address): wait for a new order,
+        # then go back to the nearest hub to recharge.
+        if v.lock_state == "locked" and v.hub_id is None and v.fault_code is None:
+            v.parked_away_seconds += self.interval
+            if v.parked_away_seconds >= self.return_to_hub_delay_s:
+                self._return_to_nearest_hub(v)
 
     def handle_command(self, topic: str, payload_bytes: bytes):
         parts = topic.split("/")
@@ -275,8 +332,18 @@ class FleetSimulator:
                 print(f"[Simulator] Vehicle {vehicle_id} unlocked -> heading to {v.dest_coords or (v.dest_hub['id'] if v.dest_hub else 'none')}", flush=True)
                 self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)
+            elif action == "return":
+                # Recall to base (BR12 / US11): abandon the current route and drive to the nearest hub.
+                if v.fault_code is not None:
+                    self.publish_response(vehicle_id, command_id, action, "REJECTED", "VEHICLE_FAULT")
+                    return
+                self._return_to_nearest_hub(v)
+                print(f"[Simulator] Vehicle {vehicle_id} recalled -> heading to {v.dest_hub['id'] if v.dest_hub else v.hub_id}", flush=True)
+                self.publish_response(vehicle_id, command_id, action, "COMPLETED")
+                self.publish_telemetry(v)
             elif action == "lock":
-                if v.hub_id is None and v.dest_coords is None:
+                # Locking mid-route would abort the trip: only a vehicle that has arrived can be locked.
+                if self._has_active_route(v):
                     self.publish_response(vehicle_id, command_id, action, "REJECTED", "NOT_AT_DESTINATION")
                     return
                 v.lock_state = "locked"
@@ -289,6 +356,18 @@ class FleetSimulator:
                 if v.fault_code is not None:
                     cleared = v.fault_code
                     v.fault_code = None
+                    if cleared == BATTERY_DEPLETED_FAULT:
+                        # A depleted vehicle cannot drive back: it is towed to the nearest hub to recharge.
+                        hub = self._nearest_hub(v)
+                        if hub is not None:
+                            v.lat = float(hub["position"]["lat"])
+                            v.lon = float(hub["position"]["lon"])
+                            v.hub_id = hub["id"]
+                        v.dest_hub = None
+                        v.dest_coords = None
+                        v.paused = False
+                        v.speed_kmh = 0.0
+                        v.lock_state = "locked"
                     self.publish_event(v, "FAULT_CLEARED", "INFO", fault_code=cleared)
                 self.publish_response(vehicle_id, command_id, action, "COMPLETED")
                 self.publish_telemetry(v)

@@ -171,12 +171,16 @@ def test_publish_telemetry_event_and_response_formats():
     assert kwargs == {"qos": 1, "retain": False}
     assert json.loads(raw)["data"]["eventType"] == "FAULT_RAISED"
 
-    sim.publish_response(VEHICLE_ID, "cmd-99", "REJECTED", reason="EXPIRED")
+    sim.publish_response(VEHICLE_ID, "cmd-99", "ping", "REJECTED", reason="EXPIRED")
     topic = sim.client.publish.call_args.args[0]
     raw = sim.client.publish.call_args.args[1]
     assert topic == f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/responses"
     resp = json.loads(raw)
-    assert resp["data"] == {"commandId": "cmd-99", "status": "REJECTED", "reason": "EXPIRED"}
+    assert resp["data"] == {"commandId": "cmd-99", "command": "ping", "status": "REJECTED", "reason": "EXPIRED"}
+
+    sim.publish_response(VEHICLE_ID, "cmd-100", "ping", "COMPLETED", reason="IGNORED")
+    resp = json.loads(sim.client.publish.call_args.args[1])
+    assert resp["data"] == {"commandId": "cmd-100", "command": "ping", "status": "COMPLETED", "reason": None}
 
 
 # --- step_vehicle tests ---
@@ -209,12 +213,12 @@ def test_step_vehicle_moves_toward_destination_and_arrives():
     v = sim.vehicles[VEHICLE_ID]
     sim._start_trip(v, auto=False)
 
-    # Step 1: 0.6 km covered, still en route
+    # Step 1: 0.6 km covered, still en route; distance drain (0.6 km * 5 %/km = 3 %) beats time drain (1 %)
     sim.step_vehicle(v)
     assert v.dest_hub["id"] == "hub-b"
     assert v.hub_id is None
     assert 40.6405 < v.lat < 40.6495
-    assert v.battery == pytest.approx(79.0)
+    assert v.battery == pytest.approx(77.0)
 
     # Step 2: remaining ~0.40075 km <= 0.6 km, arrives at hub-b
     sim.step_vehicle(v)
@@ -225,7 +229,7 @@ def test_step_vehicle_moves_toward_destination_and_arrives():
     assert v.speed_kmh == 0.0
     assert v.lock_state == "locked"
     assert v.auto_trip is False
-    assert v.battery == pytest.approx(78.0)
+    assert v.battery == pytest.approx(77.0 - 0.40075 * 5.0, abs=0.01)
 
 
 def test_step_vehicle_with_active_fault_at_hub_does_not_start_trip():
@@ -240,16 +244,48 @@ def test_step_vehicle_with_active_fault_at_hub_does_not_start_trip():
     assert v.speed_kmh == 0.0
 
 
-def test_step_vehicle_stops_if_battery_hits_zero():
+def test_step_vehicle_raises_fault_if_battery_hits_zero_before_destination():
     sim = make_sim(emissionIntervalSeconds=60, rideSpeedKmh=5.0, drainPercentPerMinute=100.0)
     v = sim.vehicles[VEHICLE_ID]
     sim._start_trip(v, auto=False)
 
     sim.step_vehicle(v)
     assert v.battery == 0.0
-    assert v.dest_hub is None
-    assert v.hub_id == "hub-b"
+    assert v.hub_id is None
+    assert v.dest_hub["id"] == "hub-b"
     assert v.speed_kmh == 0.0
+    assert v.fault_code == simulator.BATTERY_DEPLETED_FAULT
+    topic, raw = sim.client.publish.call_args.args
+    assert topic.endswith("/events")
+    event = json.loads(raw)["data"]
+    assert event["eventType"] == "FAULT_RAISED"
+    assert event["severity"] == "CRITICAL"
+    assert event["faultCode"] == "BATTERY_DEPLETED"
+
+    # A faulted vehicle stays where it is on the next tick
+    lat_before = v.lat
+    sim.step_vehicle(v)
+    assert v.lat == lat_before
+
+
+def test_repair_of_depleted_vehicle_tows_it_to_nearest_hub():
+    sim = make_sim()
+    v = sim.vehicles[VEHICLE_ID]
+    v.hub_id = None
+    v.lat, v.lon = 40.6480, -8.6538  # closer to hub-b
+    v.battery = 0.0
+    v.fault_code = simulator.BATTERY_DEPLETED_FAULT
+    sim._set_route_to_hub(v, sim.hubs["hub-a"])
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/repair", command_payload("c-tow"))
+
+    assert v.fault_code is None
+    assert v.hub_id == "hub-b"
+    assert (v.lat, v.lon) == (40.6495, -8.6538)
+    assert v.dest_hub is None and v.dest_coords is None
+    assert v.lock_state == "locked"
+    sim.step_vehicle(v)
+    assert v.battery > 0.0
 
 
 def test_step_vehicle_fault_generation_stops_vehicle_and_publishes_event():
@@ -281,12 +317,12 @@ def test_handle_command_unknown_vehicle_and_expired():
     sim = make_sim()
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/unknown-id/commands/ping", command_payload("c1"))
     resp = json.loads(sim.client.publish.call_args.args[1])
-    assert resp["data"] == {"commandId": "c1", "status": "REJECTED", "reason": "UNKNOWN_VEHICLE"}
+    assert resp["data"] == {"commandId": "c1", "command": "ping", "status": "REJECTED", "reason": "UNKNOWN_VEHICLE"}
 
     past = (datetime.now(timezone.utc) - timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/ping", command_payload("c2", expires_at=past))
     resp = json.loads(sim.client.publish.call_args.args[1])
-    assert resp["data"] == {"commandId": "c2", "status": "REJECTED", "reason": "EXPIRED"}
+    assert resp["data"] == {"commandId": "c2", "command": "ping", "status": "REJECTED", "reason": "EXPIRED"}
 
 
 def test_handle_command_ping_unlock_lock_and_repair():
@@ -308,14 +344,17 @@ def test_handle_command_ping_unlock_lock_and_repair():
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/unlock", command_payload("c-unlock-2"))
     assert v.auto_trip is False
 
-    # lock while not at hub is rejected
+    # lock while the route is still active is rejected and does not abort the trip
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/lock", command_payload("c-lock-fail"))
     resp = json.loads(sim.client.publish.call_args.args[1])
-    assert resp["data"]["reason"] == "NOT_AT_HUB"
+    assert resp["data"]["reason"] == "NOT_AT_DESTINATION"
+    assert v.dest_hub["id"] == "hub-b"
+    assert v.lock_state == "unlocked"
 
-    # return to hub and lock succeeds
+    # arrived at hub: lock succeeds
     v.hub_id = "hub-b"
     v.dest_hub = None
+    v.dest_coords = None
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/lock", command_payload("c-lock-ok"))
     assert v.lock_state == "locked"
     assert v.speed_kmh == 0.0
@@ -324,7 +363,7 @@ def test_handle_command_ping_unlock_lock_and_repair():
     v.fault_code = "FLAT_TIRE"
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/unlock", command_payload("c-unlock-fault"))
     resp = json.loads(sim.client.publish.call_args.args[1])
-    assert resp["data"] == {"commandId": "c-unlock-fault", "status": "REJECTED", "reason": "VEHICLE_FAULT"}
+    assert resp["data"] == {"commandId": "c-unlock-fault", "command": "unlock", "status": "REJECTED", "reason": "VEHICLE_FAULT"}
 
     sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/repair", command_payload("c-repair"))
     assert v.fault_code is None
@@ -338,6 +377,150 @@ def test_handle_command_ping_unlock_lock_and_repair():
     assert not any(t.endswith("/events") for t in noop_topics)
     assert any(t.endswith("/responses") for t in noop_topics)
     assert any(t.endswith("/telemetry") for t in noop_topics)
+
+
+def test_start_trip_never_picks_the_hub_the_vehicle_is_parked_at():
+    for seed in range(20):
+        sim = make_sim(seed=seed)
+        v = sim.vehicles[VEHICLE_ID]
+        sim._start_trip(v, auto=False)
+        assert v.dest_hub["id"] == "hub-b"
+        assert v.dest_coords == (40.6495, -8.6538)
+
+
+def test_unlock_with_destination_coordinates_drives_there_and_parks_locked():
+    sim = make_sim(emissionIntervalSeconds=60, rideSpeedKmh=120.0)
+    v = sim.vehicles[VEHICLE_ID]
+    payload = json.dumps({"data": {"commandId": "c-dest", "destLat": 40.6440, "destLon": -8.6500}}).encode()
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/unlock", payload)
+    assert v.dest_coords == (40.6440, -8.6500)
+    assert v.dest_hub is None
+    assert v.lock_state == "unlocked"
+    assert v.hub_id is None
+
+    sim.step_vehicle(v)
+    assert (v.lat, v.lon) == (40.6440, -8.6500)
+    assert v.dest_coords is None
+    assert v.hub_id is None
+    assert v.lock_state == "locked"
+
+    # the platform's lock after the delivery is accepted at the patient's address
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/lock", command_payload("c-lock"))
+    resp = json.loads(sim.client.publish.call_args_list[-2].args[1])
+    assert resp["data"]["status"] == "COMPLETED"
+
+
+def test_vehicle_returns_to_nearest_hub_after_delivery_and_recharges():
+    sim = make_sim(emissionIntervalSeconds=6, returnToHubDelaySeconds=12, rideSpeedKmh=600.0)
+    v = sim.vehicles[VEHICLE_ID]
+    v.hub_id = None
+    v.lat, v.lon = 40.6480, -8.6538  # parked at a patient's address, closer to hub-b
+    v.battery = 15.0
+
+    sim.step_vehicle(v)  # 6 s parked: still waiting for a new order
+    assert not sim._has_active_route(v)
+    assert v.battery == 15.0
+
+    sim.step_vehicle(v)  # 12 s parked: heads back to the nearest hub, compartment locked
+    assert v.dest_hub["id"] == "hub-b"
+    assert v.lock_state == "locked"
+    assert v.speed_kmh == 600.0
+
+    sim.step_vehicle(v)  # arrives
+    assert v.hub_id == "hub-b"
+    assert not sim._has_active_route(v)
+    battery_on_arrival = v.battery
+
+    sim.step_vehicle(v)  # charges at the hub
+    assert v.battery > battery_on_arrival
+
+
+def test_new_unlock_while_parked_at_patient_address_cancels_the_return():
+    sim = make_sim(emissionIntervalSeconds=6, returnToHubDelaySeconds=12)
+    v = sim.vehicles[VEHICLE_ID]
+    v.hub_id = None
+    v.lat, v.lon = 40.6480, -8.6538
+    sim.step_vehicle(v)
+    payload = json.dumps({"data": {"commandId": "c-next", "destLat": 40.6300, "destLon": -8.6600}}).encode()
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/unlock", payload)
+    sim.step_vehicle(v)
+    sim.step_vehicle(v)
+
+    assert v.dest_hub is None
+    assert v.dest_coords == (40.6300, -8.6600)
+    assert v.lock_state == "unlocked"
+
+
+def test_return_command_recalls_vehicle_to_nearest_hub():
+    sim = make_sim()
+    v = sim.vehicles[VEHICLE_ID]
+    payload = json.dumps({"data": {"commandId": "c-go", "destLat": 40.6300, "destLon": -8.6600}}).encode()
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/unlock", payload)
+    v.lat, v.lon = 40.6480, -8.6538
+    v.paused = True
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/return", command_payload("c-return"))
+
+    assert v.dest_hub["id"] == "hub-b"
+    assert v.paused is False
+    assert v.speed_kmh == 30.0
+    resp = json.loads(sim.client.publish.call_args_list[-2].args[1])
+    assert resp["data"] == {"commandId": "c-return", "command": "return", "status": "COMPLETED", "reason": None}
+
+
+def test_return_command_at_nearest_hub_stays_parked_and_is_rejected_when_faulted():
+    sim = make_sim()
+    v = sim.vehicles[VEHICLE_ID]
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/return", command_payload("c-r1"))
+    assert v.hub_id == "hub-a"
+    assert not sim._has_active_route(v)
+    assert v.lock_state == "locked"
+
+    v.fault_code = "FLAT_TIRE"
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/return", command_payload("c-r2"))
+    resp = json.loads(sim.client.publish.call_args.args[1])
+    assert resp["data"]["reason"] == "VEHICLE_FAULT"
+
+
+def test_pause_stops_vehicle_and_resume_continues_route():
+    sim = make_sim(emissionIntervalSeconds=60, rideSpeedKmh=36.0)
+    v = sim.vehicles[VEHICLE_ID]
+    sim._start_trip(v, auto=False)
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/pause", command_payload("c-pause"))
+    assert v.paused is True
+    assert v.speed_kmh == 0.0
+    position = (v.lat, v.lon)
+    battery = v.battery
+    sim.step_vehicle(v)
+    assert (v.lat, v.lon) == position
+    assert v.battery == battery
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/resume", command_payload("c-resume"))
+    assert v.paused is False
+    assert v.speed_kmh == 36.0
+    sim.step_vehicle(v)
+    assert v.lat > position[0]
+
+
+def test_resume_is_rejected_when_faulted_and_has_zero_speed_without_route():
+    sim = make_sim()
+    v = sim.vehicles[VEHICLE_ID]
+    v.paused = True
+
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/resume", command_payload("c-res"))
+    assert v.paused is False
+    assert v.speed_kmh == 0.0
+
+    v.paused = True
+    v.fault_code = "BRAKE_WEAR"
+    sim.handle_command(f"fleet/{FLEET_ID}/vehicles/{VEHICLE_ID}/commands/resume", command_payload("c-res-2"))
+    resp = json.loads(sim.client.publish.call_args.args[1])
+    assert resp["data"]["reason"] == "VEHICLE_FAULT"
+    assert v.paused is True
 
 
 def test_run_connects_subscribes_and_steps_loop():
