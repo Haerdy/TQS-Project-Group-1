@@ -1,6 +1,8 @@
 package com.tahelaev.tahelaev.controller;
 
+import com.tahelaev.tahelaev.auth.AuthenticatedUser;
 import com.tahelaev.tahelaev.dto.ErrorResponseDto;
+import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
 import com.tahelaev.tahelaev.dto.MalfunctionEventDto;
 import com.tahelaev.tahelaev.dto.RobotDto;
 import com.tahelaev.tahelaev.dto.SimulationRouteRequestDto;
@@ -25,7 +27,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -40,7 +42,6 @@ import java.util.UUID;
 public class SimulationController {
 
     private final SimulationService simulationService;
-    private final TenantAccessGuard tenantAccessGuard = new TenantAccessGuard();
 
     @Operation(
             summary = "Start the robot telemetry simulator",
@@ -57,9 +58,7 @@ public class SimulationController {
     @PostMapping("/start")
     public ResponseEntity<SimulationStatusDto> start(
             @RequestBody(required = false) SimulationStartRequestDto request,
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        tenantAccessGuard.checkWriteAccess(null, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
         return ResponseEntity.ok(simulationService.start(request));
     }
 
@@ -73,19 +72,27 @@ public class SimulationController {
     })
     @PostMapping("/stop")
     public ResponseEntity<SimulationStatusDto> stop(
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        tenantAccessGuard.checkWriteAccess(null, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
         return ResponseEntity.ok(simulationService.stop());
     }
 
+    @Operation(
+            summary = "Reset the robot telemetry simulator",
+            description = "US05. Stops the run and clears its state, optionally with a new random seed and malfunction probability. Roles: `SYSTEM_ADMIN` or `PLATFORM_ADMIN`.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Simulation reset"),
+            @ApiResponse(responseCode = "400", description = "Invalid malfunction probability",
+                    content = @Content(schema = @Schema(implementation = ErrorResponseDto.class))),
+            @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content),
+            @ApiResponse(responseCode = "403", description = "Operator role required", content = @Content)
+    })
     @PostMapping("/reset")
     public ResponseEntity<SimulationStatusDto> reset(
+            @Parameter(description = "Optional random seed for the next run", example = "42")
             @RequestParam(required = false) Long seed,
+            @Parameter(description = "Optional malfunction probability per tick, from 0 to 1", example = "0.05")
             @RequestParam(required = false) Double malfunctionProbability,
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        tenantAccessGuard.checkWriteAccess(null, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
         return ResponseEntity.ok(simulationService.reset(seed, malfunctionProbability));
     }
 
@@ -99,9 +106,7 @@ public class SimulationController {
     })
     @GetMapping("/status")
     public ResponseEntity<SimulationStatusDto> getStatus(
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        tenantAccessGuard.checkReadAccess(null, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
         return ResponseEntity.ok(simulationService.getStatus());
     }
 
@@ -121,9 +126,7 @@ public class SimulationController {
     public ResponseEntity<SimulationTickResultDto> advanceTicks(
             @Parameter(description = "Number of ticks to advance", example = "1")
             @RequestParam(defaultValue = "1") @Min(1) @Max(1000) int count,
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        tenantAccessGuard.checkWriteAccess(null, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
         return ResponseEntity.ok(simulationService.advanceTicks(count));
     }
 
@@ -143,10 +146,8 @@ public class SimulationController {
     public ResponseEntity<RobotDto> assignRoute(
             @Parameter(description = "Robot UUID") @PathVariable UUID robotId,
             @Valid @RequestBody SimulationRouteRequestDto request,
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        UUID robotFleetId = simulationService.getRobotFleetId(robotId);
-        tenantAccessGuard.checkWriteAccess(robotFleetId, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
+        checkRobotTenant(robotId, user);
         return ResponseEntity.ok(simulationService.assignRoute(robotId, request));
     }
 
@@ -165,10 +166,19 @@ public class SimulationController {
             @Parameter(description = "Robot UUID") @PathVariable UUID robotId,
             @Parameter(description = "Optional malfunction reason", example = "Motor jam")
             @RequestParam(required = false) String reason,
-            @RequestHeader(value = "X-Fleet-Id", required = false) UUID callerFleetId,
-            @RequestHeader(value = "X-User-Role", required = false) String callerRole) {
-        UUID robotFleetId = simulationService.getRobotFleetId(robotId);
-        tenantAccessGuard.checkWriteAccess(robotFleetId, callerFleetId, callerRole);
+            @Parameter(hidden = true) @RequestAttribute(value = AuthenticatedUser.SESSION_ATTRIBUTE, required = false) AuthenticatedUser user) {
+        checkRobotTenant(robotId, user);
         return ResponseEntity.ok(simulationService.injectMalfunction(robotId, reason));
+    }
+
+    /**
+     * BR10: the role is checked by {@code SessionAuthInterceptor}; here a System Admin may only drive robots of
+     * their own hospital (another hospital's robot is 404). The Platform Admin operates any fleet.
+     */
+    private void checkRobotTenant(UUID robotId, AuthenticatedUser user) {
+        UUID robotFleetId = simulationService.getRobotFleetId(robotId);
+        if (user != null && user.fleetId() != null && !user.fleetId().equals(robotFleetId)) {
+            throw new ResourceNotFoundException("Robot not found: " + robotId);
+        }
     }
 }
