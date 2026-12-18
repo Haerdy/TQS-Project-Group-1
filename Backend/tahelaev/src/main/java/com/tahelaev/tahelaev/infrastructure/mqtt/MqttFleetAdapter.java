@@ -19,6 +19,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
@@ -36,6 +37,7 @@ public class MqttFleetAdapter implements FleetCommandPort {
 
     private final TelemetryIngestionService telemetryIngestionService;
     private final ObjectMapper objectMapper;
+    private final Clock clock;
 
     @Value("${mqtt.broker.host:localhost}")
     private String brokerHost;
@@ -197,6 +199,11 @@ public class MqttFleetAdapter implements FleetCommandPort {
         publishCommand(fleetId, vehicleId, "ping", Map.of());
     }
 
+    @Override
+    public void sendReturnToBaseCommand(UUID fleetId, UUID vehicleId) {
+        publishCommand(fleetId, vehicleId, "return", Map.of());
+    }
+
     String buildCommandPayload(UUID fleetId, UUID vehicleId) {
         return buildCommandPayload(fleetId, vehicleId, Map.of());
     }
@@ -204,7 +211,8 @@ public class MqttFleetAdapter implements FleetCommandPort {
     String buildCommandPayload(UUID fleetId, UUID vehicleId, Map<String, Object> extraData) {
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("commandId", UUID.randomUUID().toString());
-        data.put("expiresAt", Instant.now().plus(2, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS).toString());
+        Instant now = Instant.now(clock);
+        data.put("expiresAt", now.plus(2, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.SECONDS).toString());
         if (extraData != null && !extraData.isEmpty()) {
             data.putAll(extraData);
         }
@@ -213,7 +221,7 @@ public class MqttFleetAdapter implements FleetCommandPort {
         envelope.put("schemaVersion", SCHEMA_VERSION);
         envelope.put("messageId", UUID.randomUUID().toString());
         envelope.put("type", "command");
-        envelope.put("timestamp", Instant.now().truncatedTo(ChronoUnit.SECONDS).toString());
+        envelope.put("timestamp", now.truncatedTo(ChronoUnit.SECONDS).toString());
         envelope.put("fleetId", fleetId.toString());
         envelope.put("vehicleId", vehicleId.toString());
         envelope.put("data", data);

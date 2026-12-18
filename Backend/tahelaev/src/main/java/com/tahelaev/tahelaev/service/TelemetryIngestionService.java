@@ -4,24 +4,22 @@ import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Robot;
 import com.tahelaev.tahelaev.dto.RobotDto;
-import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.fleet.port.VehicleFaultEvent;
 import com.tahelaev.tahelaev.fleet.port.VehicleTelemetry;
-import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Optional;
@@ -36,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 @Service
 public class TelemetryIngestionService {
 
-    static final float LOW_BATTERY_THRESHOLD = 20.0f;
     static final double ARRIVAL_THRESHOLD_KM = 0.05;
 
     @Value("${tahelaev.unlock-delay-seconds:10}")
@@ -44,16 +41,14 @@ public class TelemetryIngestionService {
 
     private final RobotRepository robotRepository;
     private final ParcelRepository parcelRepository;
-    private final AlertRepository alertRepository;
     private final AlertService alertService;
     private final DispatchService dispatchService;
     private final ParcelService parcelService;
     private final RobotService robotService;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
     private final FleetCommandPort fleetCommandPort;
-
-    @Autowired(required = false)
-    private ParcelStatusStream parcelStatusStream;
+    private final ParcelStatusStream parcelStatusStream;
+    private final Clock clock;
 
     private final Set<Long> pendingSeedUnlockParcels = ConcurrentHashMap.newKeySet();
 
@@ -66,23 +61,25 @@ public class TelemetryIngestionService {
     public TelemetryIngestionService(
             RobotRepository robotRepository,
             ParcelRepository parcelRepository,
-            AlertRepository alertRepository,
             AlertService alertService,
             DispatchService dispatchService,
             ParcelService parcelService,
             RobotService robotService,
             FleetLiveUpdatePublisher liveUpdatePublisher,
-            @Lazy FleetCommandPort fleetCommandPort
+            @Lazy FleetCommandPort fleetCommandPort,
+            ParcelStatusStream parcelStatusStream,
+            Clock clock
     ) {
         this.robotRepository = robotRepository;
         this.parcelRepository = parcelRepository;
-        this.alertRepository = alertRepository;
         this.alertService = alertService;
         this.dispatchService = dispatchService;
         this.parcelService = parcelService;
         this.robotService = robotService;
         this.liveUpdatePublisher = liveUpdatePublisher;
         this.fleetCommandPort = fleetCommandPort;
+        this.parcelStatusStream = parcelStatusStream;
+        this.clock = clock;
     }
 
     @PreDestroy
@@ -128,30 +125,23 @@ public class TelemetryIngestionService {
 
         LocalDateTime eventTime = telemetry.timestamp() != null
                 ? LocalDateTime.ofInstant(telemetry.timestamp(), ZoneOffset.UTC)
-                : LocalDateTime.now(ZoneOffset.UTC);
+                : LocalDateTime.now(clock.withZone(ZoneOffset.UTC));
         robot.setLastTelemetryAt(eventTime);
 
         Long completedParcelId = null;
         if (robot.getLifecycle() == RobotLifecycle.ACTIVE) {
             completedParcelId = advanceParcelLifecycleIfNeeded(robot, telemetry);
-            RobotStatus resolvedStatus = resolveRobotStatus(robot, telemetry);
-            robot.setStatus(resolvedStatus);
-            if (telemetry.hubId() != null || resolvedStatus == RobotStatus.IDLE) {
+            // A recalled robot is back at base only once it reports a hub; while it drives back it stays En route.
+            if (telemetry.hubId() != null) {
                 robot.setReturningToBase(false);
             }
+            robot.setStatus(resolveRobotStatus(robot, telemetry));
         }
 
         Robot savedRobot = robotRepository.save(robot);
 
-        if (telemetry.batteryPercent() < LOW_BATTERY_THRESHOLD
-                && alertRepository.findFirstByRobotIdAndTypeAndAcknowledgedFalse(savedRobot.getId(), AlertType.LOW_BATTERY).isEmpty()) {
-            alertService.createAlert(
-                    telemetry.fleetId(),
-                    savedRobot.getId(),
-                    AlertType.LOW_BATTERY,
-                    "Low battery (" + Math.round(telemetry.batteryPercent()) + "%) on robot " + savedRobot.getName(),
-                    telemetry.batteryPercent()
-            );
+        if (savedRobot.getLifecycle() == RobotLifecycle.ACTIVE) {
+            alertService.evaluateLowBattery(savedRobot);
         }
 
         if (savedRobot.getLifecycle() == RobotLifecycle.ACTIVE
@@ -249,21 +239,19 @@ public class TelemetryIngestionService {
     }
 
     private boolean hasReachedDestination(Robot robot, Parcel parcel, VehicleTelemetry telemetry) {
-        if (telemetry.hubId() != null) {
-            return true;
-        }
         Location deliveryLocation = parcel.getDeliveryLocation();
-        Location currentLocation = robot.getLocation();
         if (deliveryLocation != null
                 && deliveryLocation.getLatitude() != null
-                && deliveryLocation.getLongitude() != null
-                && currentLocation != null
-                && currentLocation.getLatitude() != null
-                && currentLocation.getLongitude() != null) {
-            double remainingKm = DispatchService.distanceToPickupKm(currentLocation, deliveryLocation);
-            return remainingKm <= ARRIVAL_THRESHOLD_KM;
+                && deliveryLocation.getLongitude() != null) {
+            // The order has coordinates: only reaching them completes it, even if the robot passes a hub.
+            Location currentLocation = robot.getLocation();
+            if (currentLocation == null || currentLocation.getLatitude() == null || currentLocation.getLongitude() == null) {
+                return false;
+            }
+            return DispatchService.distanceToPickupKm(currentLocation, deliveryLocation) <= ARRIVAL_THRESHOLD_KM;
         }
-        return false;
+        // Seeded orders without coordinates are delivered at the hub the robot drives to.
+        return telemetry.hubId() != null;
     }
 
     private void executeDelayedSeedUnlock(Long parcelId, UUID robotId, UUID fleetId, Double destLat, Double destLon) {
@@ -330,7 +318,7 @@ public class TelemetryIngestionService {
         if (robot.getStatus() == RobotStatus.PAUSED) {
             return RobotStatus.PAUSED;
         }
-        if (robot.getCurrentParcel() != null || !telemetry.locked()) {
+        if (robot.getCurrentParcel() != null || !telemetry.locked() || Boolean.TRUE.equals(robot.getReturningToBase())) {
             return RobotStatus.EN_ROUTE;
         }
         if (telemetry.hubId() != null && telemetry.batteryPercent() < 100.0f) {

@@ -5,14 +5,12 @@ import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
 import com.tahelaev.tahelaev.domain.Standard;
 import com.tahelaev.tahelaev.dto.RobotDto;
-import com.tahelaev.tahelaev.enums.AlertType;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.fleet.port.VehicleFaultEvent;
 import com.tahelaev.tahelaev.fleet.port.VehicleTelemetry;
-import com.tahelaev.tahelaev.repository.AlertRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -23,7 +21,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.test.util.ReflectionTestUtils;
 
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Optional;
 import java.util.UUID;
@@ -46,8 +47,6 @@ class TelemetryIngestionServiceTest {
     private RobotRepository robotRepository;
     @Mock
     private ParcelRepository parcelRepository;
-    @Mock
-    private AlertRepository alertRepository;
     @Mock
     private AlertService alertService;
     @Mock
@@ -77,6 +76,7 @@ class TelemetryIngestionServiceTest {
         ReflectionTestUtils.setField(telemetryIngestionService, "fleetCommandPort", fleetCommandPort);
         ReflectionTestUtils.setField(telemetryIngestionService, "parcelStatusStream", parcelStatusStream);
         ReflectionTestUtils.setField(telemetryIngestionService, "unlockDelaySeconds", 0L);
+        ReflectionTestUtils.setField(telemetryIngestionService, "clock", Clock.fixed(Instant.parse("2026-12-18T10:00:00Z"), ZoneOffset.UTC));
 
         fleetId = UUID.randomUUID();
         robotId = UUID.randomUUID();
@@ -193,6 +193,51 @@ class TelemetryIngestionServiceTest {
     }
 
     @Test
+    void parcelWithCoordinatesIsNotDeliveredWhenRobotOnlyPassesAHub() {
+        parcel.setStatus(ParcelStatus.IN_TRANSIT);
+        parcel.setDeliveryLocation(new Location(40.6600, -8.6400));
+        VehicleTelemetry atHub = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 85.0f, false, 40.6495, -8.6538, "hub-2", null, 20.0f);
+
+        telemetryIngestionService.onTelemetryReceived(atHub);
+
+        assertThat(parcel.getStatus()).isEqualTo(ParcelStatus.IN_TRANSIT);
+        assertThat(robot.getCurrentParcel()).isEqualTo(parcel);
+    }
+
+    @Test
+    void recalledRobotStaysEnRouteUntilItReportsAHub() {
+        robot.setCurrentParcel(null);
+        parcel.setRobot(null);
+        robot.setReturningToBase(true);
+
+        VehicleTelemetry drivingBack = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 70.0f, true, 40.6450, -8.6538, null, null, 15.0f);
+        telemetryIngestionService.onTelemetryReceived(drivingBack);
+
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.EN_ROUTE);
+        assertThat(robot.getReturningToBase()).isTrue();
+        verify(dispatchService, never()).processWaitingOrders(any());
+
+        VehicleTelemetry atHub = new VehicleTelemetry(
+                fleetId, robotId, Instant.now(), 69.0f, true, 40.6405, -8.6538, "hub-1", null, 0.0f);
+        telemetryIngestionService.onTelemetryReceived(atHub);
+
+        assertThat(robot.getReturningToBase()).isFalse();
+        assertThat(robot.getStatus()).isEqualTo(RobotStatus.CHARGING);
+    }
+
+    @Test
+    void telemetryWithoutTimestampUsesInjectedClock() {
+        VehicleTelemetry noTimestamp = new VehicleTelemetry(
+                fleetId, robotId, null, 90.0f, true, 40.6405, -8.6538, "hub-1", null, 0.0f);
+
+        telemetryIngestionService.onTelemetryReceived(noTimestamp);
+
+        assertThat(robot.getLastTelemetryAt()).isEqualTo(LocalDateTime.of(2026, 12, 18, 10, 0));
+    }
+
+    @Test
     void ignoresTelemetryForUnknownRobot() {
         UUID unknownRobotId = UUID.randomUUID();
         when(robotRepository.findByIdAndFleetId(unknownRobotId, fleetId)).thenReturn(Optional.empty());
@@ -210,20 +255,14 @@ class TelemetryIngestionServiceTest {
     void lowBatteryCreatesAlertWithoutDispatchingWhenBelowMinimumBattery() {
         robot.setCurrentParcel(null);
         parcel.setRobot(null);
-        when(alertRepository.findFirstByRobotIdAndTypeAndAcknowledgedFalse(robotId, AlertType.LOW_BATTERY))
-                .thenReturn(Optional.empty());
 
         VehicleTelemetry lowBatteryIdle = new VehicleTelemetry(
                 fleetId, robotId, Instant.now(), 15.0f, true, 40.6405, -8.6538, null, null, 0.0f);
 
         telemetryIngestionService.onTelemetryReceived(lowBatteryIdle);
 
-        verify(alertService).createAlert(
-                eq(fleetId),
-                eq(robotId),
-                eq(AlertType.LOW_BATTERY),
-                any(),
-                eq(15.0f));
+        verify(alertService).evaluateLowBattery(robot);
+        assertThat(robot.getBattery()).isEqualTo(15.0f);
         verify(dispatchService, never()).processWaitingOrders(any());
         assertThat(robot.getStatus()).isEqualTo(RobotStatus.IDLE);
         assertThat(robot.getLastTelemetryAt()).isNotNull();

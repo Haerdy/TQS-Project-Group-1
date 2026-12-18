@@ -24,6 +24,7 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
+import java.time.Clock;
 import java.time.Instant;
 import java.util.Locale;
 import java.util.Map;
@@ -60,7 +61,7 @@ class MqttFleetSimulatorContractTest {
 
     @BeforeEach
     void setUp() {
-        adapter = new MqttFleetAdapter(telemetryIngestionService, objectMapper);
+        adapter = new MqttFleetAdapter(telemetryIngestionService, objectMapper, Clock.systemUTC());
 
         fleet = fleetRepository.save(Fleet.builder()
                 .fleetName("Simulator Contract Fleet " + UUID.randomUUID())
@@ -244,10 +245,11 @@ class MqttFleetSimulatorContractTest {
             adapter.sendResumeCommand(fleet.getId(), robot.getId());
             adapter.sendRepairCommand(fleet.getId(), robot.getId());
             adapter.sendPingCommand(fleet.getId(), robot.getId());
+            adapter.sendReturnToBaseCommand(fleet.getId(), robot.getId());
             adapter.disconnect();
         }).doesNotThrowAnyException();
 
-        verify(mockClient, times(6)).publishWith();
+        verify(mockClient, times(7)).publishWith();
         verify(mockClient).disconnect();
 
         Mqtt5AsyncClient failingClient = mock(Mqtt5AsyncClient.class);

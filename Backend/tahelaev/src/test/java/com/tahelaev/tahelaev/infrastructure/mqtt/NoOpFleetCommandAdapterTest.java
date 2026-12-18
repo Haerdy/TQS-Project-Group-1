@@ -25,6 +25,7 @@ class NoOpFleetCommandAdapterTest {
         assertDoesNotThrow(() -> adapter.sendResumeCommand(fleetId, vehicleId));
         assertDoesNotThrow(() -> adapter.sendRepairCommand(fleetId, vehicleId));
         assertDoesNotThrow(() -> adapter.sendPingCommand(fleetId, vehicleId));
+        assertDoesNotThrow(() -> adapter.sendReturnToBaseCommand(fleetId, vehicleId));
     }
     @Test
     void defaultSendUnlockCommandDelegatesWithNullDestinationCoordinates() {

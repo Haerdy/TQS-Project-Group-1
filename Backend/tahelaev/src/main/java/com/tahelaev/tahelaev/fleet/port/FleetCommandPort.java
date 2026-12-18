@@ -24,4 +24,10 @@ public interface FleetCommandPort {
     void sendRepairCommand(UUID fleetId, UUID vehicleId);
 
     void sendPingCommand(UUID fleetId, UUID vehicleId);
+
+    /**
+     * Recall to base (BR12 / US11): the vehicle drops its current route, resumes if paused,
+     * and drives to the nearest hub.
+     */
+    void sendReturnToBaseCommand(UUID fleetId, UUID vehicleId);
 }

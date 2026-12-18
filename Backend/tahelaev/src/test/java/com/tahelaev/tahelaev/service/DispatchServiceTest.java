@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -52,6 +53,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -190,6 +192,7 @@ class DispatchServiceTest {
         assertEquals(ParcelStatus.CREATED, response.getAffectedParcelStatus());
         assertTrue(response.getRobot().isReturningToBase());
         verify(liveUpdatePublisher).publishEvent(eq(fleetId), eq("robot-recalled"), eq(response));
+        verify(fleetCommandPort).sendReturnToBaseCommand(fleetId, robotId);
     }
 
     @Test
@@ -231,6 +234,9 @@ class DispatchServiceTest {
         assertEquals(RobotStatus.EN_ROUTE, robot.getStatus());
         assertTrue(Boolean.TRUE.equals(robot.getReturningToBase()));
         assertNull(robot.getPausedAt());
+        // The return command also resumes the paused vehicle in the simulator.
+        verify(fleetCommandPort).sendReturnToBaseCommand(fleetId, robotId);
+        verify(fleetCommandPort, never()).sendResumeCommand(any(), any());
 
         assertEquals(ParcelStatus.FAILED, response.getAffectedParcelStatus());
         assertEquals("Recalled by System Admin", response.getFailureReason());
@@ -521,6 +527,11 @@ class DispatchServiceTest {
                         .battery(80.0f).maxWeight(10.0f).curWeight(0.0f).build(),
                 Parcel.builder().weight(1.0f).needsRefrigeration(true).build(), 2.0));
         assertEquals(0.0, DispatchService.distanceToPickupKm(null, new Location(40.6, -8.6)));
+        assertFalse(dispatchService.isEligible(
+                Standard.builder().lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.IDLE)
+                        .battery(80.0f).maxWeight(10.0f).curWeight(0.0f)
+                        .currentParcel(Parcel.builder().id(77L).build()).build(),
+                Parcel.builder().id(78L).weight(1.0f).build(), 0.0));
         assertEquals(0.0, DispatchService.distanceToPickupKm(new Location(null, -8.6), new Location(40.6, -8.6)));
         assertTrue(DispatchService.distanceToPickupKm(new Location(40.63, -8.65), new Location(40.64, -8.65)) > 0.0);
 
@@ -547,7 +558,8 @@ class DispatchServiceTest {
         delayedUnlock.invoke(dispatchService, 4L, robotId, fleetId);
         verify(fleetCommandPort).sendUnlockCommand(fleetId, robotId, null, null);
 
-        doThrow(new RuntimeException("MQTT down")).when(fleetCommandPort).sendUnlockCommand(fleetId, robotId);
-        delayedUnlock.invoke(dispatchService, 4L, robotId, fleetId);
+        doThrow(new RuntimeException("MQTT down")).when(fleetCommandPort).sendUnlockCommand(fleetId, robotId, null, null);
+        assertDoesNotThrow(() -> delayedUnlock.invoke(dispatchService, 4L, robotId, fleetId));
+        verify(fleetCommandPort, times(2)).sendUnlockCommand(fleetId, robotId, null, null);
     }
 }

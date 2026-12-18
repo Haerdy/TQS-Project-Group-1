@@ -2,12 +2,18 @@ package com.tahelaev.tahelaev.infrastructure.mqtt;
 
 import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import java.util.UUID;
 
+/**
+ * Used when MQTT is off ({@code mqtt.enabled=false}, e.g. in tests): commands are logged and dropped.
+ * Exactly one of this and {@link MqttFleetAdapter} is created.
+ */
 @Slf4j
 @Component
+@ConditionalOnProperty(name = "mqtt.enabled", havingValue = "false", matchIfMissing = true)
 public class NoOpFleetCommandAdapter implements FleetCommandPort {
 
     @Override
@@ -44,5 +50,10 @@ public class NoOpFleetCommandAdapter implements FleetCommandPort {
     @Override
     public void sendPingCommand(UUID fleetId, UUID vehicleId) {
         log.debug("NoOpFleetCommandAdapter: ignoring ping command for fleet {} vehicle {}", fleetId, vehicleId);
+    }
+
+    @Override
+    public void sendReturnToBaseCommand(UUID fleetId, UUID vehicleId) {
+        log.debug("NoOpFleetCommandAdapter: ignoring return command for fleet {} vehicle {}", fleetId, vehicleId);
     }
 }

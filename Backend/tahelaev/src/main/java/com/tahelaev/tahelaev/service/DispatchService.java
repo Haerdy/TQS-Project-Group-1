@@ -27,6 +27,7 @@ import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.SystemAdminRepository;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -51,7 +52,6 @@ public class DispatchService {
     static final String NO_ROBOTS_AVAILABLE_MESSAGE = "No robots available";
     static final String DEFAULT_MALFUNCTION_REASON = "Robot malfunction during delivery";
     public static final String DEFAULT_RECALL_REASON = "Recalled by System Admin";
-    static final long UNLOCK_DELAY_SECONDS = 10L;
     private static final double EARTH_RADIUS_KM = 6371.0;
 
     private final RobotRepository robotRepository;
@@ -64,6 +64,10 @@ public class DispatchService {
     private final RobotService robotService;
     private final FleetLiveUpdatePublisher liveUpdatePublisher;
     private final FleetCommandPort fleetCommandPort;
+
+    /** Same delay as the telemetry fallback unlock in {@link TelemetryIngestionService}. */
+    @Value("${tahelaev.unlock-delay-seconds:10}")
+    private long unlockDelaySeconds = 10L;
 
     private final ScheduledExecutorService unlockScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "dispatch-unlock-delay");
@@ -211,7 +215,6 @@ public class DispatchService {
             throw new BusinessRuleViolationException("Only an En route or Paused robot can be recalled to base");
         }
 
-        boolean wasPaused = robot.getStatus() == RobotStatus.PAUSED;
         String effectiveReason = (request.getReason() != null && !request.getReason().isBlank())
                 ? request.getReason().trim()
                 : DEFAULT_RECALL_REASON;
@@ -230,11 +233,8 @@ public class DispatchService {
 
         if (fleetCommandPort != null) {
             try {
-                if (wasPaused) {
-                    fleetCommandPort.sendResumeCommand(fleetId, robotId);
-                } else {
-                    fleetCommandPort.sendPingCommand(fleetId, robotId);
-                }
+                // The return command also resumes a paused vehicle before it heads back to the hub.
+                fleetCommandPort.sendReturnToBaseCommand(fleetId, robotId);
             } catch (Exception ex) {
                 log.debug("Could not notify fleet command port on recall for robot {}: {}", robotId, ex.getMessage());
             }
@@ -407,6 +407,9 @@ public class DispatchService {
                 || (robot.getStatus() != RobotStatus.IDLE && robot.getStatus() != RobotStatus.CHARGING)) {
             throw new BusinessRuleViolationException(robotName + " is not available for dispatch");
         }
+        if (carriesAnotherOrder(robot, parcel)) {
+            throw new BusinessRuleViolationException(robotName + " is already assigned to another order");
+        }
         if (robot.getBattery() == null || robot.getBattery() < MIN_BOOKING_BATTERY) {
             throw new BusinessRuleViolationException(robotName + " is below the minimum battery level");
         }
@@ -495,7 +498,7 @@ public class DispatchService {
         Long parcelId = parcel.getId();
         UUID robotId = robot.getId();
         UUID fleetId = robot.getFleet().getId();
-        unlockScheduler.schedule(() -> executeDelayedUnlock(parcelId, robotId, fleetId), UNLOCK_DELAY_SECONDS, TimeUnit.SECONDS);
+        unlockScheduler.schedule(() -> executeDelayedUnlock(parcelId, robotId, fleetId), Math.max(0L, unlockDelaySeconds), TimeUnit.SECONDS);
     }
 
     private void executeDelayedUnlock(Long parcelId, UUID robotId, UUID fleetId) {
@@ -529,6 +532,10 @@ public class DispatchService {
                 || (robot.getStatus() != RobotStatus.IDLE && robot.getStatus() != RobotStatus.CHARGING)) {
             return false;
         }
+        // One order per robot: telemetry may report a robot Idle/Charging before its current order is closed.
+        if (carriesAnotherOrder(robot, parcel)) {
+            return false;
+        }
         if (robot.getBattery() == null || robot.getBattery() < MIN_BOOKING_BATTERY) {
             return false;
         }
@@ -540,6 +547,14 @@ public class DispatchService {
             return false;
         }
         return !parcel.isNeedsRefrigeration() || robot instanceof Refrigerated;
+    }
+
+    private static boolean carriesAnotherOrder(Robot robot, Parcel parcel) {
+        Parcel current = robot.getCurrentParcel();
+        if (current == null) {
+            return false;
+        }
+        return current.getId() == null || !current.getId().equals(parcel.getId());
     }
 
     static boolean hasEnoughBatteryForRoundTrip(float batteryPercent, double roundTripKm) {
