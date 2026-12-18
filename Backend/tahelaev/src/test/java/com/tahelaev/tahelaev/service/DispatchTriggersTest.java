@@ -59,7 +59,7 @@ class DispatchTriggersTest {
         UUID coimbra = UUID.randomUUID();
         when(parcels.findFleetIdsWithStatus(ParcelStatus.CREATED)).thenReturn(List.of(aveiro, coimbra));
         DispatchService service = spy(new DispatchService(
-                null, parcels, null, null, null, null, null, null, null));
+                null, parcels, null, null, null, null, null, null, null, null));
         doReturn(List.of()).when(service).processWaitingOrders(any());
 
         service.dispatchAllWaitingOrders();

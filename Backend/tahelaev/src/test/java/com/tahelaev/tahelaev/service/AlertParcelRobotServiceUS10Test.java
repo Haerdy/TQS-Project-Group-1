@@ -83,7 +83,8 @@ class AlertParcelRobotServiceUS10Test {
 
     private final RobotService robotService = new RobotService(
             null, null, null, null, null, null,
-            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC));
+            Clock.fixed(Instant.parse("2026-12-10T10:00:00Z"), ZoneOffset.UTC),
+            null);
 
     @Test
     @Requirement("TG-17")

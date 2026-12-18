@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { Alert, Card, Empty, StatusBadge, pretty, useLoad } from '../components/ui';
 
@@ -15,10 +15,37 @@ export default function Fleet({ user, readOnly = false }) {
   const [filters, setFilters] = useState({ type: '', status: '', lifecycle: '' });
   const [showForm, setShowForm] = useState(false);
   const [actionError, setActionError] = useState(null);
+  const [liveRobots, setLiveRobots] = useState(null);
+  const maxProgressByRobotRef = useRef({});
+
   const { data, error, loading, reload } = useLoad(
     () => api.robots(user.fleetId, filters),
     [user.fleetId, filters.type, filters.status, filters.lifecycle]
   );
+
+  useEffect(() => {
+    setLiveRobots(data);
+  }, [data]);
+
+  useEffect(() => {
+    if (!user?.fleetId) return undefined;
+    return api.watchFleet(user.fleetId, (payload, eventName) => {
+      if (eventName === 'dashboard-snapshot' && Array.isArray(payload?.robots)) {
+        setLiveRobots(payload.robots);
+        return;
+      }
+      const updated = payload?.robot || (payload?.id && payload?.status ? payload : null);
+      if (updated) {
+        setLiveRobots((prev) => {
+          if (!Array.isArray(prev)) return prev;
+          const exists = prev.some((r) => r.id === updated.id);
+          return exists
+            ? prev.map((r) => (r.id === updated.id ? updated : r))
+            : [...prev, updated];
+        });
+      }
+    });
+  }, [user?.fleetId, user?.role]);
 
   const act = async (fn) => {
     setActionError(null);
@@ -30,7 +57,29 @@ export default function Fleet({ user, readOnly = false }) {
     }
   };
 
-  const robots = data || [];
+  const getStabilizedDistance = (robot) => {
+    const raw = Math.max(0, robot.routeDistanceTraveledKm ?? 0);
+    const parcelKey = `${robot.id}:${robot.currentParcelId ?? 'none'}`;
+    const prevMax = maxProgressByRobotRef.current[parcelKey] ?? 0;
+
+    if (robot.currentParcelId == null) {
+      return raw;
+    }
+    if (robot.status === 'PAUSED') {
+      return prevMax > 0 ? prevMax : raw;
+    }
+    const nextMax = Math.max(prevMax, raw);
+    maxProgressByRobotRef.current[parcelKey] = nextMax;
+    return nextMax;
+  };
+
+  const robots = (liveRobots || []).filter((r) => {
+    if (filters.type && r.robotType !== filters.type) return false;
+    if (filters.status && r.status !== filters.status) return false;
+    if (filters.lifecycle && r.lifecycle !== filters.lifecycle) return false;
+    return true;
+  });
+
   const counts = robots.reduce((acc, r) => ({ ...acc, [r.status]: (acc[r.status] || 0) + 1 }), {});
 
   return (
@@ -75,7 +124,7 @@ export default function Fleet({ user, readOnly = false }) {
       >
         <Alert>{error}</Alert>
         <Alert onClose={() => setActionError(null)}>{actionError}</Alert>
-        {loading && !data ? (
+        {loading && !liveRobots ? (
           <Empty>Loading…</Empty>
         ) : !robots.length && !error ? (
           <Empty>No robots match.</Empty>
@@ -86,7 +135,7 @@ export default function Fleet({ user, readOnly = false }) {
                 <tr>
                   <th>Name</th>
                   <th>Type</th>
-                  <th>Status</th>
+                  <th>Status &amp; Progress</th>
                   <th>Battery</th>
                   <th>Payload</th>
                   <th>Lifecycle</th>
@@ -101,7 +150,16 @@ export default function Fleet({ user, readOnly = false }) {
                       {r.currentTempC != null && <div className="muted small">❄ {r.currentTempC} °C</div>}
                     </td>
                     <td>{pretty(r.robotType)}</td>
-                    <td><StatusBadge status={r.status} /></td>
+                    <td>
+                      <StatusBadge status={r.status} />
+                      {r.routeTotalDistanceKm > 0 && (r.status === 'EN_ROUTE' || r.status === 'PAUSED') && (
+                        <RouteProgress
+                          traveled={getStabilizedDistance(r)}
+                          total={r.routeTotalDistanceKm}
+                          paused={r.status === 'PAUSED'}
+                        />
+                      )}
+                    </td>
                     <td><Battery value={r.battery} /></td>
                     <td>{r.maxWeight} kg</td>
                     <td>
@@ -139,6 +197,27 @@ export default function Fleet({ user, readOnly = false }) {
           </div>
         )}
       </Card>
+    </div>
+  );
+}
+
+function RouteProgress({ traveled, total, paused = false }) {
+  const done = Math.max(0, traveled ?? 0);
+  const pct = Math.min(100, Math.round((done / total) * 100));
+  return (
+    <div style={{ marginTop: '0.35rem', minWidth: '120px' }} title={`${done.toFixed(2)} / ${total.toFixed(2)} km (${pct}%)`}>
+      <div className="battery-track" style={{ width: '100%' }}>
+        <div
+          className="battery-fill ok"
+          style={{
+            width: `${pct}%`,
+            transition: paused ? 'none' : 'width 0.4s ease-out',
+          }}
+        />
+      </div>
+      <div className="muted small" style={{ marginTop: '0.15rem' }}>
+        {done.toFixed(2)} / {total.toFixed(2)} km ({pct}%)
+      </div>
     </div>
   );
 }

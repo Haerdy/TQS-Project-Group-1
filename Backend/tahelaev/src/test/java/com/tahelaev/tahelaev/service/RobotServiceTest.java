@@ -20,6 +20,7 @@ import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.exception.BusinessRuleViolationException;
 import com.tahelaev.tahelaev.exception.ConflictException;
 import com.tahelaev.tahelaev.exception.ResourceNotFoundException;
+import com.tahelaev.tahelaev.fleet.port.FleetCommandPort;
 import com.tahelaev.tahelaev.repository.FleetRepository;
 import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotLifecycleLogRepository;
@@ -51,6 +52,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -75,6 +77,9 @@ class RobotServiceTest {
     @Mock
     private FleetLiveUpdatePublisher liveUpdatePublisher;
 
+    @Mock
+    private FleetCommandPort fleetCommandPort;
+
     private Clock fixedClock;
     private RobotService robotService;
 
@@ -93,7 +98,8 @@ class RobotServiceTest {
                 robotLifecycleLogRepository,
                 parcelRepository,
                 liveUpdatePublisher,
-                fixedClock
+                fixedClock,
+                fleetCommandPort
         );
         fleetAlphaId = UUID.randomUUID();
         fleetBetaId = UUID.randomUUID();
@@ -569,25 +575,21 @@ class RobotServiceTest {
         when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
         when(robotRepository.findByFleetId(fleetAlphaId)).thenReturn(List.of(robot));
 
-        // Same state returns early without saving
         RobotDto same = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.REGISTERED).build());
         assertEquals(RobotLifecycle.REGISTERED, same.getLifecycle());
         verify(robotRepository, never()).save(any());
 
-        // REGISTERED -> ACTIVE transitions OFFLINE -> IDLE
         RobotDto active = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.ACTIVE).build());
         assertEquals(RobotLifecycle.ACTIVE, active.getLifecycle());
         assertEquals(RobotStatus.IDLE, active.getStatus());
 
-        // ACTIVE -> OUT_OF_SERVICE transitions status to OFFLINE
         RobotDto oos = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.OUT_OF_SERVICE).build());
         assertEquals(RobotLifecycle.OUT_OF_SERVICE, oos.getLifecycle());
         assertEquals(RobotStatus.OFFLINE, oos.getStatus());
 
-        // OUT_OF_SERVICE -> RETIRED
         RobotDto retired = robotService.updateLifecycle(robotId, fleetAlphaId,
                 RobotLifecycleUpdateDto.builder().lifecycle(RobotLifecycle.RETIRED).build());
         assertEquals(RobotLifecycle.RETIRED, retired.getLifecycle());
@@ -675,10 +677,6 @@ class RobotServiceTest {
         assertThrows(ResourceNotFoundException.class, () -> robotService.getRobotById(missingId, fleetAlphaId));
     }
 
-    // -------------------------------------------------------------------------
-    // US11 Live Fleet Controls & Telemetry Tests
-    // -------------------------------------------------------------------------
-
     @Test
     @DisplayName("US11: Paused robot stops moving on telemetry updates and broadcasts pause event")
     void pauseRobot_stopsMovementAndPublishesLiveEvent() {
@@ -697,6 +695,7 @@ class RobotServiceTest {
         assertEquals(RobotStatus.PAUSED, paused.getStatus());
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 15), paused.getPausedAt());
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-paused"), eq(paused));
+        verify(fleetCommandPort).sendPauseCommand(fleetAlphaId, robotId);
 
         RobotDto afterTelemetry = robotService.updateTelemetry(robotId, RobotTelemetryDto.builder()
                 .location(new LocationDto(40.9999, -8.9999))
@@ -710,6 +709,23 @@ class RobotServiceTest {
         assertEquals(5.0f, afterTelemetry.getMileageKm());
         assertEquals(75.0f, afterTelemetry.getBattery());
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-telemetry"), eq(afterTelemetry));
+    }
+
+    @Test
+    @DisplayName("US11: Pause and resume still succeed when the fleet command cannot be sent")
+    void pauseAndResume_succeedWhenCommandPortFails() {
+        UUID robotId = UUID.randomUUID();
+        Robot robot = Standard.builder()
+                .id(robotId).name("R-01").fleet(fleetAlpha)
+                .lifecycle(RobotLifecycle.ACTIVE).status(RobotStatus.EN_ROUTE)
+                .maxWeight(10.0f).maxSpeedKm(20.0f).cargoSpaceLiters(40.0).build();
+        when(robotRepository.findByIdAndFleetId(robotId, fleetAlphaId)).thenReturn(Optional.of(robot));
+        when(robotRepository.save(any(Robot.class))).thenAnswer(inv -> inv.getArgument(0));
+        doThrow(new IllegalStateException("broker down")).when(fleetCommandPort).sendPauseCommand(fleetAlphaId, robotId);
+        doThrow(new IllegalStateException("broker down")).when(fleetCommandPort).sendResumeCommand(fleetAlphaId, robotId);
+
+        assertEquals(RobotStatus.PAUSED, robotService.pauseRobot(robotId, fleetAlphaId).getStatus());
+        assertEquals(RobotStatus.EN_ROUTE, robotService.resumeRobot(robotId, fleetAlphaId).getStatus());
     }
 
     @Test
@@ -737,8 +753,8 @@ class RobotServiceTest {
         assertEquals(LocalDateTime.of(2026, 11, 15, 10, 37), resumed.getCurrentParcelEta());
         verify(parcelRepository).save(parcel);
         verify(liveUpdatePublisher).publishEvent(eq(fleetAlphaId), eq("robot-resumed"), eq(resumed));
+        verify(fleetCommandPort).sendResumeCommand(fleetAlphaId, robotId);
 
-        // When ETA is null, estimate from distance and speed
         Parcel noEtaParcel = Parcel.builder()
                 .id(101L).trackingCode("O-101").status(ParcelStatus.IN_TRANSIT)
                 .deliveryCost(DeliveryCost.builder().distanceKm(5.0f).build()).build();
