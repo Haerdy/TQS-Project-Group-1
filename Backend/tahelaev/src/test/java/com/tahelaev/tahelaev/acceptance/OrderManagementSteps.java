@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.PaymentFixture;
 import com.tahelaev.tahelaev.CatalogueFixture;
 import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.EndUser;
@@ -262,7 +263,8 @@ public class OrderManagementSteps {
     private String orderJson() {
         return """
                 {"endUserId": "%s", "fleetId": "%s", "pickupAddress": "%s", "deliveryAddress": "%s",
-                 "isUrgent": %s, "distanceKm": 2, "items": [%s]}
-                """.formatted(endUser.getId(), fleet.getId(), pickup, destination, urgent, String.join(",", cart));
+                 "isUrgent": %s, "distanceKm": 2, "items": [%s], "payment": %s}
+                """.formatted(endUser.getId(), fleet.getId(), pickup, destination, urgent, String.join(",", cart),
+                PaymentFixture.APPROVED_JSON);
     }
 }

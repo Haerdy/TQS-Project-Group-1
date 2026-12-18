@@ -6,6 +6,7 @@ import com.tahelaev.tahelaev.domain.Fleet;
 import com.tahelaev.tahelaev.domain.Item;
 import com.tahelaev.tahelaev.domain.Location;
 import com.tahelaev.tahelaev.domain.Parcel;
+import com.tahelaev.tahelaev.domain.Payment;
 import com.tahelaev.tahelaev.domain.ParcelStatusChange;
 import com.tahelaev.tahelaev.domain.Refrigerated;
 import com.tahelaev.tahelaev.domain.Robot;
@@ -17,11 +18,15 @@ import com.tahelaev.tahelaev.dto.ParcelCreateRequestDto;
 import com.tahelaev.tahelaev.dto.ParcelDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusChangeDto;
 import com.tahelaev.tahelaev.dto.ParcelStatusUpdateDto;
+import com.tahelaev.tahelaev.dto.PaymentDto;
 import com.tahelaev.tahelaev.enums.ParcelStatus;
+import com.tahelaev.tahelaev.enums.PaymentStatus;
 import com.tahelaev.tahelaev.event.OrderCreatedEvent;
 import com.tahelaev.tahelaev.event.ParcelStatusChangedEvent;
 import com.tahelaev.tahelaev.event.RobotReleasedEvent;
 import com.tahelaev.tahelaev.geo.RoutePlanner;
+import com.tahelaev.tahelaev.payment.PaymentGateway;
+import com.tahelaev.tahelaev.payment.PaymentReceipt;
 import com.tahelaev.tahelaev.enums.RobotLifecycle;
 import com.tahelaev.tahelaev.enums.RobotStatus;
 import com.tahelaev.tahelaev.enums.Size;
@@ -35,9 +40,12 @@ import com.tahelaev.tahelaev.repository.ParcelRepository;
 import com.tahelaev.tahelaev.repository.RobotRepository;
 import com.tahelaev.tahelaev.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
@@ -47,6 +55,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class ParcelService {
@@ -83,10 +92,12 @@ public class ParcelService {
     private final MedicineCatalogue medicineCatalogue;
     private final RoutePlanner routePlanner;
     private final ApplicationEventPublisher eventPublisher;
+    private final PaymentGateway paymentGateway;
 
     /**
      * Creates an order (US06) after checking BR3 (weight) and BR4 (refrigeration),
-     * and freezes its itemized price (US07, BR7).
+     * and freezes its itemized price (US07, BR7). The frozen total is then charged to the card through the
+     * payment gateway; a declined card means no order is created and nothing is dispatched.
      */
     @Transactional
     public ParcelDto createParcel(ParcelCreateRequestDto request) {
@@ -109,36 +120,55 @@ public class ParcelService {
         // BR7: the route, and so the transport price, is measured by the server, not taken from the client.
         RoutePlanner.Route route = routePlanner.plan(fleet, request.getDeliveryAddress(), request.getDistanceKm());
 
-        LocalDateTime createdAt = LocalDateTime.now();
-        Parcel parcel = Parcel.builder()
-                .trackingCode(newTrackingCode())
-                .pickupCode(newPickupCode())
-                // Jackson builds the DTO through its constructor, so @Builder.Default does not apply.
-                .size(request.getSize() == null ? Size.M : request.getSize())
-                .weight(totalWeight)
-                .needsRefrigeration(needsRefrigeration)
-                // The hospital decides where its robots collect orders, never the client.
-                .pickupAddress(fleet.effectivePickupAddress())
-                .pickupLocation(route.pickup())
-                .deliveryLocation(route.destination())
-                .deliveryAddress(request.getDeliveryAddress())
-                .pickupDeadline(request.getPickupDeadline())
-                .isUrgent(request.isUrgent())
-                .status(ParcelStatus.CREATED)
-                .createdAt(createdAt)
-                .endUser(endUser)
-                .fleet(fleet)
-                .deliveryCost(pricingService.computeDeliveryCost(
-                        fleet, route.distanceKm(), items, needsRefrigeration))
-                .build();
-        items.forEach(item -> item.setParcel(parcel));
-        parcel.getItems().addAll(items);
-        recordStatus(parcel, ParcelStatus.CREATED, createdAt);
+        DeliveryCost deliveryCost = pricingService.computeDeliveryCost(
+                fleet, route.distanceKm(), items, needsRefrigeration);
+        // Charged last, once every rule has passed, so a refused order never takes the patient's money.
+        PaymentReceipt receipt = paymentGateway.charge(deliveryCost.getTotalAmount(), request.getPayment().toCard());
+        // The order must not keep money it never got: if it is not committed, the charge is refunded.
+        boolean refundedOnRollback = refundIfNotCommitted(receipt.reference());
+        try {
+            LocalDateTime createdAt = LocalDateTime.now();
+            Parcel parcel = Parcel.builder()
+                    .trackingCode(newTrackingCode())
+                    .pickupCode(newPickupCode())
+                    // Jackson builds the DTO through its constructor, so @Builder.Default does not apply.
+                    .size(request.getSize() == null ? Size.M : request.getSize())
+                    .weight(totalWeight)
+                    .needsRefrigeration(needsRefrigeration)
+                    // The hospital decides where its robots collect orders, never the client.
+                    .pickupAddress(fleet.effectivePickupAddress())
+                    .pickupLocation(route.pickup())
+                    .deliveryLocation(route.destination())
+                    .deliveryAddress(request.getDeliveryAddress())
+                    .pickupDeadline(request.getPickupDeadline())
+                    .isUrgent(request.isUrgent())
+                    .status(ParcelStatus.CREATED)
+                    .createdAt(createdAt)
+                    .endUser(endUser)
+                    .fleet(fleet)
+                    .deliveryCost(deliveryCost)
+                    .payment(Payment.builder()
+                            .reference(receipt.reference())
+                            .status(PaymentStatus.PAID)
+                            .cardLast4(receipt.cardLast4())
+                            .amount(receipt.amount())
+                            .paidAt(receipt.paidAt())
+                            .build())
+                    .build();
+            items.forEach(item -> item.setParcel(parcel));
+            parcel.getItems().addAll(items);
+            recordStatus(parcel, ParcelStatus.CREATED, createdAt);
 
-        Parcel saved = parcelRepository.save(parcel);
-        // US09: try to assign a robot right away; the response then shows ASSIGNED and the robot.
-        eventPublisher.publishEvent(new OrderCreatedEvent(saved));
-        return toDto(saved);
+            Parcel saved = parcelRepository.save(parcel);
+            // US09: try to assign a robot right away; the response then shows ASSIGNED and the robot.
+            eventPublisher.publishEvent(new OrderCreatedEvent(saved));
+            return toDto(saved);
+        } catch (RuntimeException failure) {
+            if (!refundedOnRollback) {
+                compensate(receipt.reference());
+            }
+            throw failure;
+        }
     }
 
     /**
@@ -155,7 +185,8 @@ public class ParcelService {
     }
 
     /**
-     * BR5: an order can be cancelled only before pickup. Cancelling an assigned order frees its robot.
+     * BR5: an order can be cancelled only before pickup. Cancelling an assigned order frees its robot,
+     * and the order's payment is refunded in full.
      */
     @Transactional
     public ParcelDto cancelParcel(Long parcelId, UUID callerId) {
@@ -170,6 +201,7 @@ public class ParcelService {
             default -> throw new InvalidStateException(CANNOT_CANCEL);
         }
         changeStatus(parcel, ParcelStatus.CANCELLED);
+        refund(parcel);
         // The freed robot is offered to the next waiting order (RobotReleasedEvent, BR11).
         return toDto(parcelRepository.save(parcel));
     }
@@ -275,6 +307,93 @@ public class ParcelService {
         return parcelRepository.findByEndUserIdOrderByCreatedAtDesc(endUserId).stream().map(this::toDto).toList();
     }
 
+    /**
+     * Refunds the charge if the transaction creating its order does not commit: a failed save, a failed
+     * dispatch in the same transaction or a failed commit all roll the order back, but not the charge.
+     *
+     * @return false when there is no transaction to watch, so the caller must refund on failure itself
+     */
+    private boolean refundIfNotCommitted(String reference) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return false;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_UNKNOWN) {
+                    // The commit may have gone through after all: the refund below could leave a saved order unpaid.
+                    log.error("Order commit outcome unknown for payment {}: refunding it, reconcile the order with the "
+                            + "provider", reference);
+                }
+                if (status != STATUS_COMMITTED) {
+                    compensate(reference);
+                }
+            }
+        });
+        return true;
+    }
+
+    /** Compensating refund for a charge whose order was not created. */
+    private void compensate(String reference) {
+        try {
+            paymentGateway.refund(reference);
+            log.warn("Order not created: payment {} refunded", reference);
+        } catch (RuntimeException refundFailure) {
+            log.error("Order not created and payment {} could not be refunded: reconcile it with the provider",
+                    reference, refundFailure);
+        }
+    }
+
+    /**
+     * Refunds before the cancellation is saved. If the save then fails, the order is still PAID and the
+     * patient can cancel again: refunds are idempotent per reference, so the retry returns the same refund
+     * instead of paying out twice.
+     */
+    private void refund(Parcel parcel) {
+        Payment payment = parcel.getPayment();
+        if (payment == null || payment.getStatus() != PaymentStatus.PAID) {
+            return;
+        }
+        String reference = payment.getReference();
+        payment.setRefundedAt(paymentGateway.refund(reference));
+        payment.setStatus(PaymentStatus.REFUNDED);
+        logIfRefundNotSaved(parcel.getTrackingCode(), reference);
+    }
+
+    /**
+     * The refund above has already happened at the provider. If the cancellation then rolls back, the order
+     * stays PAID; a retried cancellation gets the same refund back, but if nobody retries (say a robot picks the
+     * order up first) only this log shows the mismatch.
+     */
+    private static void logIfRefundNotSaved(String trackingCode, String reference) {
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status != STATUS_COMMITTED) {
+                    log.error("Payment {} refunded but the cancellation of order {} was not saved: it is still PAID, "
+                            + "reconcile it with the provider", reference, trackingCode);
+                }
+            }
+        });
+    }
+
+    private static PaymentDto toDto(Payment payment) {
+        if (payment == null || payment.getReference() == null) {
+            return null;
+        }
+        return PaymentDto.builder()
+                .reference(payment.getReference())
+                .status(payment.getStatus())
+                .cardLast4(payment.getCardLast4())
+                .amount(payment.getAmount())
+                .paidAt(payment.getPaidAt())
+                .refundedAt(payment.getRefundedAt())
+                .build();
+    }
+
     public ParcelDto toDto(Parcel parcel) {
         return ParcelDto.builder()
                 .id(parcel.getId())
@@ -295,6 +414,7 @@ public class ParcelService {
                 .isUrgent(parcel.isUrgent())
                 .failureReason(parcel.getFailureReason())
                 .deliveryCost(toDto(parcel.getDeliveryCost()))
+                .payment(toDto(parcel.getPayment()))
                 .endUserId(parcel.getEndUser() == null ? null : parcel.getEndUser().getId())
                 .robotId(parcel.getRobot() == null ? null : parcel.getRobot().getId())
                 .fleetId(parcel.getFleet() == null ? null : parcel.getFleet().getId())

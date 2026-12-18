@@ -1,5 +1,18 @@
 package com.tahelaev.tahelaev.service;
 
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.ArgumentMatchers.anyString;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import com.tahelaev.tahelaev.enums.PaymentStatus;
+import com.tahelaev.tahelaev.payment.PaymentDeclinedException;
+import com.tahelaev.tahelaev.PaymentFixture;
+import com.tahelaev.tahelaev.payment.PaymentGateway;
+import com.tahelaev.tahelaev.payment.SandboxPaymentGateway;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
 import com.tahelaev.tahelaev.geo.RoutePlanner;
 import app.getxray.xray.junit.customjunitxml.annotations.Requirement;
 import com.tahelaev.tahelaev.domain.DeliveryCost;
@@ -77,6 +90,10 @@ class ParcelServiceUS06Test {
     /** Geocoding off: the route distance comes from the request, as in the other tests. */
     @Spy
     private RoutePlanner routePlanner = RoutePlanner.withoutGeocoding();
+
+    @Spy
+    private PaymentGateway paymentGateway = new SandboxPaymentGateway(
+            Clock.fixed(Instant.parse("2026-12-17T10:00:00Z"), ZoneOffset.UTC));
 
     @InjectMocks
     private ParcelService parcelService;
@@ -225,6 +242,89 @@ class ParcelServiceUS06Test {
                 .satisfies(order -> assertThat(order.isUrgent()).isTrue());
     }
 
+    @Requirement("TG-525")
+    @Test
+    void createParcel_chargesTheFrozenTotalToTheCardAndKeepsOnlyItsLastFourDigits() {
+        activeRobots(standard(10f));
+
+        ParcelDto order = parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+
+        assertThat(order.getPayment().getStatus()).isEqualTo(PaymentStatus.PAID);
+        assertThat(order.getPayment().getAmount()).isEqualTo(49.15f);
+        assertThat(order.getPayment().getCardLast4()).isEqualTo("4242");
+        assertThat(order.getPayment().getReference()).startsWith("sbx_");
+        assertThat(order.getPayment().getRefundedAt()).isNull();
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void createParcel_withADeclinedCard_createsNoOrderAndDispatchesNothing() {
+        activeRobots(standard(10f));
+        ParcelCreateRequestDto request = request(item("Paracetamol 500 mg", 0.1f, false));
+        request.getPayment().setCardNumber(SandboxPaymentGateway.DECLINED_CARD);
+
+        assertThatThrownBy(() -> parcelService.createParcel(request))
+                .isInstanceOf(PaymentDeclinedException.class)
+                .hasMessage("Payment declined: the card was refused");
+        verify(parcelRepository, never()).save(any());
+        verify(eventPublisher, never()).publishEvent(any());
+    }
+
+    @Requirement("TG-525")
+    @Test
+    void createParcel_refusedByABusinessRule_neverChargesTheCard() {
+        activeRobots(standard(0.05f));
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
+                .isInstanceOf(BusinessRuleViolationException.class);
+        verify(paymentGateway, never()).charge(anyFloat(), any());
+    }
+
+    @Test
+    @Requirement("TG-525")
+    void createParcel_whenSavingFailsAfterTheCharge_refundsItAndRethrows() {
+        activeRobots(standard(10f));
+        RuntimeException saveFailure = new IllegalStateException("database down");
+        when(parcelRepository.save(any(Parcel.class))).thenThrow(saveFailure);
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
+                .isSameAs(saveFailure);
+        ArgumentCaptor<String> refunded = ArgumentCaptor.forClass(String.class);
+        verify(paymentGateway).refund(refunded.capture());
+        assertThat(refunded.getValue()).startsWith("sbx_");
+    }
+
+    @Test
+    @Requirement("TG-525")
+    void createParcel_whenTheCompensatingRefundAlsoFails_stillReportsTheOriginalFailure() {
+        activeRobots(standard(10f));
+        RuntimeException saveFailure = new IllegalStateException("database down");
+        when(parcelRepository.save(any(Parcel.class))).thenThrow(saveFailure);
+        doThrow(new IllegalStateException("gateway down")).when(paymentGateway).refund(anyString());
+
+        assertThatThrownBy(() -> parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false))))
+                .isSameAs(saveFailure);
+    }
+
+    @ParameterizedTest(name = "transaction status {0} -> refunded: {1}")
+    @CsvSource({"0, false", "1, true", "2, true"})
+    @Requirement("TG-525")
+    void createParcel_inATransaction_refundsTheChargeOnlyIfTheOrderIsNotCommitted(int status, boolean refunded) {
+        activeRobots(standard(10f));
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            parcelService.createParcel(request(item("Paracetamol 500 mg", 0.1f, false)));
+            // Nothing is refunded while the transaction is still open.
+            verify(paymentGateway, never()).refund(anyString());
+
+            TransactionSynchronizationManager.getSynchronizations().forEach(sync -> sync.afterCompletion(status));
+
+            verify(paymentGateway, times(refunded ? 1 : 0)).refund(anyString());
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
     private void activeRobots(Robot... robots) {
         when(robotRepository.findByFleetIdAndLifecycle(fleet.getId(), RobotLifecycle.ACTIVE))
                 .thenReturn(List.of(robots));
@@ -237,6 +337,7 @@ class ParcelServiceUS06Test {
                 .deliveryAddress("Rua das Flores 10, Aveiro")
                 .distanceKm(2f)
                 .items(List.of(items))
+                .payment(PaymentFixture.approved())
                 .build();
     }
 

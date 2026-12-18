@@ -110,6 +110,10 @@ public class Parcel {
     @Embedded
     private DeliveryCost deliveryCost;
 
+    /** Null for orders created before payments existed. */
+    @Embedded
+    private Payment payment;
+
     @ManyToOne
     @JoinColumn(name = "end_user_id")
     private EndUser endUser;

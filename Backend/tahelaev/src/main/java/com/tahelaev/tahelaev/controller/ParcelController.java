@@ -55,12 +55,14 @@ public class ParcelController {
 
     @Operation(
             summary = "Create a delivery order (parcel)",
-            description = "US06 / BR10. Role: `END_USER`. Creates a multi-item medicine order, freezes pricing, and automatically detects refrigeration needs. When called with an `END_USER` session, `endUserId` and `fleetId` in the body are overridden with the authenticated session values.")
+            description = "US06 / BR10. Role: `END_USER`. Creates a multi-item medicine order, freezes pricing, automatically detects refrigeration needs and charges the frozen total to the card in `payment` (sandbox gateway: `4242424242424242` is approved, `4000000000000002` declined, `4000000000009995` declined for insufficient funds). When called with an `END_USER` session, `endUserId` and `fleetId` in the body are overridden with the authenticated session values.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Parcel created"),
             @ApiResponse(responseCode = "400", description = "Validation or business rule violation (e.g. empty cart or invalid weight)",
                     content = @Content(schema = @Schema(implementation = ErrorResponseDto.class))),
             @ApiResponse(responseCode = "401", description = "Not authenticated", content = @Content),
+            @ApiResponse(responseCode = "402", description = "Payment declined; the order was not created",
+                    content = @Content(schema = @Schema(implementation = ErrorResponseDto.class))),
             @ApiResponse(responseCode = "403", description = "Only End Users can create orders", content = @Content),
             @ApiResponse(responseCode = "404", description = "Fleet or user not found",
                     content = @Content(schema = @Schema(implementation = ErrorResponseDto.class)))
@@ -190,7 +192,7 @@ public class ParcelController {
 
     @Operation(
             summary = "Cancel a parcel before pickup",
-            description = "US08 / BR5. Role: `END_USER` (own parcel only). Cancellation is allowed only while the order is in `CREATED` or `ASSIGNED` status.")
+            description = "US08 / BR5. Role: `END_USER` (own parcel only). Cancellation is allowed only while the order is in `CREATED` or `ASSIGNED` status; the payment is refunded in full.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Parcel cancelled"),
             @ApiResponse(responseCode = "400", description = "Cancellation rejected by business rule",

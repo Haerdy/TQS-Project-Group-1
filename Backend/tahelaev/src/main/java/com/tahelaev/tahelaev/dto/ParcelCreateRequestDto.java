@@ -3,6 +3,7 @@ package com.tahelaev.tahelaev.dto;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tahelaev.tahelaev.enums.Size;
 import io.swagger.v3.oas.annotations.media.Schema;
+import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
@@ -50,4 +51,10 @@ public class ParcelCreateRequestDto {
     @Schema(description = "Medicine items included in the parcel (at least one required)")
     @NotEmpty(message = "Add at least one medicine")
     private List<ItemCreateDto> items;
+
+    /** The order is paid when it is confirmed (sandbox gateway); without an approved payment it is not created. */
+    @Schema(description = "Card that pays the order's frozen total on confirmation (sandbox gateway; never stored)")
+    @NotNull(message = "Payment details are required")
+    @Valid
+    private PaymentRequestDto payment;
 }

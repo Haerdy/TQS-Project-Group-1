@@ -1,5 +1,6 @@
 package com.tahelaev.tahelaev.acceptance;
 
+import com.tahelaev.tahelaev.PaymentFixture;
 import com.tahelaev.tahelaev.CatalogueFixture;
 import com.tahelaev.tahelaev.repository.MedicineRepository;
 import com.tahelaev.tahelaev.domain.EndUser;
@@ -103,8 +104,9 @@ public class TrackAndCancelSteps {
                                 {"endUserId": "%s", "fleetId": "%s", "pickupAddress": "Main Pharmacy",
                                  "deliveryAddress": "Rua das Flores 10, Aveiro", "distanceKm": 2, "isUrgent": false,
                                  "items": [{"name": "Paracetamol 500 mg", "value": 3.5, "iva": 6, "weight": 0.1,
-                                            "quantity": 1, "isTempSensitive": false}]}
-                                """.formatted(me.getId(), fleet.getId())))
+                                            "quantity": 1, "isTempSensitive": false}],
+                                 "payment": %s}
+                                """.formatted(me.getId(), fleet.getId(), PaymentFixture.APPROVED_JSON)))
                 .andExpect(status().isCreated())
                 .andReturn().getResponse().getContentAsString();
         Number id = JsonPath.read(created, "$.id");

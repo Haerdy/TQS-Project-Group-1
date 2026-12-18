@@ -62,7 +62,25 @@ The product is structured into **7 epics** ([`docs/Epics for TäheLaev.pdf`](doc
 | 6 | **Accounts, Roles & Tenancy** | Hospital onboarding, session-based authentication, role-based authorization, and strict tenant isolation across hospitals. | `US01`, `US02` |
 | 7 | **Charging, Billing & Reports** | Distance-based transport rates, institutional and platform fees, and monthly hospital usage and revenue reports. | `US07`, `US12` |
 
-> **Out of scope for the MVP:** real hardware/IoT integration or OTA firmware updates, real B2B invoicing or live payment processing, native mobile apps, external hospital inventory integration, multi-stop or scheduled orders, and camera feeds or remote teleoperation.
+> **Out of scope for the MVP:** real hardware/IoT integration or OTA firmware updates, real B2B invoicing or live payment processing (orders are paid through a payment sandbox instead, see below), native mobile apps, external hospital inventory integration, multi-stop or scheduled orders, and camera feeds or remote teleoperation.
+
+#### Payment sandbox
+Each order is paid by card when it is confirmed (`POST /api/parcels`, field `payment`). The gateway is simulated
+(`payment/SandboxPaymentGateway`): no network, no real money, deterministic outcomes chosen by test card.
+
+| Card number | Result |
+| :- | :- |
+| `4242 4242 4242 4242` (or any other valid number, Luhn check) | Approved; the order is created and its frozen total charged |
+| `4000 0000 0000 0002` | Declined (`402`, "the card was refused"); no order is created |
+| `4000 0000 0000 9995` | Declined (`402`, "insufficient funds"); no order is created |
+| A number failing the Luhn check, a bad CVC or expiry month | `400`, nothing is charged |
+
+A card is valid until the end of its expiry month. Cancelling an order before pickup (`BR5`) refunds it in full.
+If the order is not committed after its card was charged (a failed save, dispatch or commit), the charge is
+refunded automatically. Refunds are idempotent per payment reference, so retrying a cancellation whose save failed
+never refunds twice.
+Only the card's last four digits and the sandbox reference (`sbx_…`) are stored, never the full number or CVC.
+A real provider would be added by implementing `payment/PaymentGateway`.
 
 ### 1.4 Core Business Rules (`BR1`–`BR14`)
 All critical business rules and boundary values are formally documented in [`docs/TäheLaev — Business Rules table.docx`](docs/T%C3%A4heLaev%20%E2%80%94%20Business%20Rules%20table.docx), including:
