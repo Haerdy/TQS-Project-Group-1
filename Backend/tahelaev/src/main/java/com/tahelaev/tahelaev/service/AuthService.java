@@ -34,19 +34,22 @@ public class AuthService {
         java.util.UUID fleetId = null;
         String address = null;
         String pickupAddress = null;
+        String fleetName = null;
         if (user instanceof EndUser endUser) {
             role = "END_USER";
             fleetId = endUser.getFleet() == null ? null : endUser.getFleet().getId();
             address = endUser.getAddress();
             pickupAddress = endUser.getFleet() == null ? null : endUser.getFleet().effectivePickupAddress();
+            fleetName = endUser.getFleet() == null ? null : endUser.getFleet().getFleetName();
         } else if (user instanceof SystemAdmin admin) {
             role = "SYSTEM_ADMIN";
             fleetId = admin.getFleet() == null ? null : admin.getFleet().getId();
+            fleetName = admin.getFleet() == null ? null : admin.getFleet().getFleetName();
         } else if (user instanceof PlatformManager) {
             role = "PLATFORM_ADMIN";
         } else {
             throw new IllegalArgumentException("Unsupported user type");
         }
-        return new AuthenticatedUser(user.getId(), user.getName(), user.getEmail(), role, fleetId, address, pickupAddress);
+        return new AuthenticatedUser(user.getId(), user.getName(), user.getEmail(), role, fleetId, address, pickupAddress, fleetName);
     }
 }
