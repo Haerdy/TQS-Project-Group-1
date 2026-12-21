@@ -73,7 +73,7 @@ services:
       - ./Simulator/scenario.yml:/config/scenario.yml:ro
 
   prometheus:
-    image: prom/prometheus:v3.2.1
+    image: prom/prometheus:v3.17.0
     restart: unless-stopped
     depends_on:
       - backend
