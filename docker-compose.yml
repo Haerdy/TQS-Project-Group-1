@@ -88,7 +88,7 @@ services:
       - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
 
   grafana:
-    image: grafana/grafana-oss:11.6.0
+    image: grafana/grafana-oss:13.0.2
     restart: unless-stopped
     depends_on:
       - prometheus
